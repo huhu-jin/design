@@ -1,0 +1,569 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>股权穿透黑名单系统 · 设计文档 v1.1</title>
+<style>
+  :root{
+    --bg:#F7F6F3;
+    --surface:#FFFFFF;
+    --ink:#181B1F;
+    --text:#3A4046;
+    --muted:#6A7077;
+    --faint:#92989E;
+    --line:#E6E2DA;
+    --line-soft:#EFECE4;
+    --accent:#C03B2E;
+    --accent-soft:rgba(192,59,46,0.08);
+    --edge:#2F5A6E;
+    --edge-soft:rgba(47,90,110,0.10);
+    --code-bg:#F1EFE9;
+    --code-ink:#26292E;
+    --code-key:#B0392C;
+    --code-com:#7C838B;
+    --callout-bg:#F4EFE8;
+    --shadow:0 1px 2px rgba(24,27,31,0.06), 0 8px 24px -12px rgba(24,27,31,0.12);
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --bg:#121417;
+      --surface:#1A1D21;
+      --ink:#E9E6DF;
+      --text:#C7CBD0;
+      --muted:#959BA2;
+      --faint:#6E747B;
+      --line:#2A2E33;
+      --line-soft:#23262B;
+      --accent:#E0604F;
+      --accent-soft:rgba(224,96,79,0.12);
+      --edge:#7FA8BB;
+      --edge-soft:rgba(127,168,187,0.12);
+      --code-bg:#111316;
+      --code-ink:#D8DCE1;
+      --code-key:#E0604F;
+      --code-com:#7C838B;
+      --callout-bg:#1E2126;
+      --shadow:0 1px 2px rgba(0,0,0,0.4), 0 8px 24px -12px rgba(0,0,0,0.6);
+    }
+  }
+  :root[data-theme="dark"]{
+    --bg:#121417;
+    --surface:#1A1D21;
+    --ink:#E9E6DF;
+    --text:#C7CBD0;
+    --muted:#959BA2;
+    --faint:#6E747B;
+    --line:#2A2E33;
+    --line-soft:#23262B;
+    --accent:#E0604F;
+    --accent-soft:rgba(224,96,79,0.12);
+    --edge:#7FA8BB;
+    --edge-soft:rgba(127,168,187,0.12);
+    --code-bg:#111316;
+    --code-ink:#D8DCE1;
+    --code-key:#E0604F;
+    --code-com:#7C838B;
+    --callout-bg:#1E2126;
+    --shadow:0 1px 2px rgba(0,0,0,0.4), 0 8px 24px -12px rgba(0,0,0,0.6);
+  }
+
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{
+    margin:0;
+    background:var(--bg);
+    color:var(--text);
+    font-family:"Noto Sans SC",system-ui,-apple-system,sans-serif;
+    line-height:1.75;
+    padding-inline:20px;
+  }
+  .wrap{
+    max-width:820px;
+    margin:0 auto;
+    padding-block:64px 88px;
+  }
+
+  h1,h2,h3{font-family:"Noto Serif SC",serif;color:var(--ink);text-wrap:balance;line-height:1.3}
+  h1{margin:0;font-size:clamp(28px,4.2vw,40px);font-weight:700;letter-spacing:-0.01em}
+  h2{font-size:clamp(21px,3vw,26px);margin:0;font-weight:700}
+  p{margin:0 0 1em}
+  code{font-family:"JetBrains Mono",ui-monospace,monospace}
+
+  /* header */
+  .masthead{padding-bottom:36px;border-bottom:1px solid var(--line);margin-bottom:44px}
+  .eyebrow{
+    font-family:"JetBrains Mono",monospace;font-size:12px;letter-spacing:.14em;
+    text-transform:uppercase;color:var(--accent);margin:0 0 18px;
+    display:flex;align-items:center;gap:10px;
+  }
+  .eyebrow::before{content:"";width:22px;height:2px;background:var(--accent)}
+  .lede{margin:18px 0 0;max-width:56ch;color:var(--muted);font-size:16px}
+  .meta{display:flex;flex-wrap:wrap;gap:8px 22px;margin-top:26px;font-family:"JetBrains Mono",monospace;
+    font-size:12px;color:var(--faint);font-variant-numeric:tabular-nums}
+  .meta b{color:var(--text);font-weight:500}
+
+  /* rule formula */
+  .rule{
+    background:var(--surface);border:1px solid var(--line);border-radius:10px;
+    padding:22px 24px;box-shadow:var(--shadow);margin:26px 0;
+  }
+  .rule .formula{font-family:"Noto Serif SC",serif;font-size:19px;color:var(--ink);line-height:1.9;margin:0}
+  .rule .formula .cmp{color:var(--accent);font-weight:700;padding-inline:2px}
+  .rule .formula .var{font-family:"JetBrains Mono",monospace;font-size:16px;color:var(--edge)}
+
+  /* sections */
+  .sec{padding-top:52px;margin-top:8px}
+  .sec-head{display:flex;align-items:baseline;gap:16px;margin-bottom:20px;border-bottom:1px solid var(--line-soft);padding-bottom:12px}
+  .sec-num{font-family:"Noto Serif SC",serif;color:var(--accent);font-size:15px;font-weight:700;letter-spacing:.05em}
+  .sec-head h2{flex:1}
+  .sec-body p{max-width:62ch}
+  .sec-body ul{margin:0 0 1em;padding-left:1.1em}
+  .sec-body li{margin-bottom:.45em}
+  .sec-body li b{color:var(--ink);font-weight:600}
+  .kicker{font-family:"JetBrains Mono",monospace;font-size:12px;letter-spacing:.12em;text-transform:uppercase;
+    color:var(--faint);margin:0 0 8px}
+
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:20px 22px;margin:20px 0;box-shadow:var(--shadow)}
+
+  /* code */
+  pre{background:var(--code-bg);border:1px solid var(--line);border-radius:8px;padding:18px 20px;overflow-x:auto;
+    margin:0 0 8px;font-size:13px;line-height:1.66;color:var(--code-ink)}
+  pre code{font-size:inherit;color:inherit}
+  .k{color:var(--code-key)} .c{color:var(--code-com)}
+  .code-cap{font-family:"JetBrains Mono",monospace;font-size:11px;color:var(--faint);letter-spacing:.08em;text-transform:uppercase;margin:2px 0 18px}
+
+  /* callout */
+  .callout{background:var(--callout-bg);border-left:3px solid var(--accent);border-radius:0 8px 8px 0;padding:14px 18px;margin:18px 0;font-size:14.5px}
+  .callout b{color:var(--ink)}
+  .callout.teal{border-left-color:var(--edge)}
+  .callout.teal b{color:var(--edge)}
+
+  /* tables */
+  .tbl-wrap{overflow-x:auto;margin:16px 0;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+  table{border-collapse:collapse;width:100%;min-width:560px;font-size:13.5px}
+  th,td{text-align:left;padding:10px 14px;border-bottom:1px solid var(--line-soft);vertical-align:top}
+  th{font-family:"JetBrains Mono",monospace;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--faint);font-weight:500;background:var(--code-bg)}
+  tr:last-child td{border-bottom:none}
+  td{color:var(--text)}
+  td b{color:var(--ink)}
+  td code{font-size:12px;color:var(--edge)}
+  .num{font-variant-numeric:tabular-nums}
+  .blk{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--accent);margin-right:8px;vertical-align:middle}
+
+  /* diagram */
+  .diag{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px 12px 6px;margin:22px 0;box-shadow:var(--shadow)}
+  .diag svg{display:block;width:100%;height:auto;max-width:100%}
+  .diag figcaption{font-size:12.5px;color:var(--faint);text-align:center;padding:10px 4px 12px}
+  .diag figcaption b{color:var(--text);font-weight:600}
+
+  /* architecture flow */
+  .flow{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0;align-items:stretch}
+  .flow .step{flex:1;min-width:150px;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+  .flow .step .t{font-family:"Noto Serif SC",serif;color:var(--ink);font-weight:700;font-size:14px;margin-bottom:4px}
+  .flow .step .s{font-size:12px;color:var(--muted)}
+  .flow .arrow{align-self:center;color:var(--faint);font-family:"JetBrains Mono",monospace;font-size:16px;padding-inline:2px}
+
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:16px 0}
+  @media(max-width:640px){.grid2{grid-template-columns:1fr}}
+
+  .tag{display:inline-block;font-family:"JetBrains Mono",monospace;font-size:11px;color:var(--edge);background:var(--edge-soft);
+    border:1px solid var(--line);border-radius:5px;padding:1px 7px;margin:0 4px 4px 0}
+  .tag.red{color:var(--accent);background:var(--accent-soft)}
+
+  .ver{border:1px solid var(--line);border-left:3px solid var(--edge);border-radius:0 8px 8px 0;padding:4px 18px;margin:8px 0 18px;background:var(--surface)}
+  .ver b{color:var(--edge);font-family:"JetBrains Mono",monospace}
+
+  footer{margin-top:72px;padding-top:22px;border-top:1px solid var(--line);color:var(--faint);font-size:12.5px;
+    font-family:"JetBrains Mono",monospace}
+  a{color:var(--accent)}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:2px}
+</style>
+</head>
+
+<body>
+<div class="wrap">
+
+  <header class="masthead">
+    <p class="eyebrow">股权穿透 · 风险扩散</p>
+    <h1>股权穿透黑名单系统</h1>
+    <p class="lede">从 1000 家初始制裁名单出发，沿天眼查子公司持股关系向下传播：一家公司染黑，当且仅当其「直接持股且已黑」的所有父公司持股比例之和 <b>&gt; 50%</b>。本文是完整技术方案——判定规则、数据模型、核心算法、染黑审查、版本机制与网状可视化预留。</p>
+    <div class="meta">
+      <span><b>规则</b> Σ黑方直接持股 &gt; 0.5（严格）</span>
+      <span><b>数据源</b> 天眼查 investtree · dir=down · 传播只取 level-1</span>
+      <span><b>缓存</b> TTL 1 天（配置+fetch时间现算）</span>
+      <span><b>存储</b> MySQL · 带权有向图</span>
+      <span><b>名单</b> 累积并集（曾判定为黑，不因数据变化移出）</span>
+    </div>
+  </header>
+
+  <!-- 01 -->
+  <section class="sec" id="rule">
+    <div class="sec-head"><span class="sec-num">01</span><h2>判定规则：先翻译成可计算的形式</h2></div>
+    <div class="rule">
+      <p class="formula">
+        公司 C 染黑 &nbsp;⟺&nbsp; <span class="var">Σ</span><sub>直接持股父 P∈黑名单</sub> share(P→C)
+        <span class="cmp">&gt;</span> 0.5
+      </p>
+    </div>
+    <p>关键点决定了算法形态：</p>
+    <ul>
+      <li><b>只看直接持股。</b>累加的是「黑名单父公司 → C」的<b>一条边</b>；单点判定与 API 返回的树深无关（只取 level-1），4 层深树只留给后续可视化预热。</li>
+      <li><b>染黑传播不受单次响应层数限制。</b>每染黑一层，就以该新黑公司为 root 再拉一次它的直接孩子，链条可无限延伸——所以请求把 depth 设成 1 就够，既省流量也省落库量。</li>
+      <li><b>黑性单调。</b>一旦染黑永不回退——一家公司只会黑一次，所以「为什么染黑」在染黑那一刻记一份贡献边即可，永久稳定。</li>
+      <li><b>多父累加。</b>被多个黑名单父持股时比例相加（10% + 41% = 51%）。这是唯一真正的难点：<b>不能信任深层节点的 percent</b>，那只是沿当前路径的比例，该公司在树外还有股东。</li>
+    </ul>
+    <div class="callout"><b>名单语义（先定死）：</b>一轮计算内只增不减；跨轮是各版本判定结果的<b>并集</b>——算出来就进名单，进去就不再移出。所以名单的含义是「<b>曾被判定为黑</b>」，不是「当前数据下仍然为黑」。由此有一条必然行为：某公司本轮没有被重新推导出来时，它仍在名单上，但本轮不作为黑父参与传播（本轮黑集从种子重新长出）。判定依据与判定版本由 <code>black_cause</code> 承载。这是显式选择：若改成「名单并集全部参与传播」，每轮就要枚举全量黑集的子树，API 调用量随名单单调增长（数万公司 ⇒ 数万次调用/轮）。</div>
+
+    <div class="diag">
+      <svg viewBox="0 0 640 352" role="img" aria-label="股权穿透传播示例：A 持有 A11 51%、A12 10%，B 持有 A12 41%，A12 合计 51% 染黑">
+        <defs>
+          <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path class="ahp" d="M0,0 L10,5 L0,10 z"/>
+          </marker>
+        </defs>
+        <style>
+          .n{fill:var(--surface);stroke:var(--ink);stroke-width:1.6}
+          .nb{fill:var(--ink);stroke:var(--ink)}
+          .nbl{fill:var(--bg);stroke:var(--accent);stroke-width:1.8}
+          .nl{font-family:"Noto Sans SC",sans-serif;font-size:13px;fill:var(--ink);font-weight:700}
+          .nbi{fill:var(--bg)}
+          .ahp{fill:var(--edge)}
+          .el{stroke:var(--edge);stroke-width:1.6;fill:none;marker-end:url(#ah)}
+          .pl{font-family:"JetBrains Mono",monospace;font-size:12.5px;fill:var(--edge);font-variant-numeric:tabular-nums}
+          .lab{font-family:"Noto Sans SC",sans-serif;font-size:11px;fill:var(--faint)}
+          .sum{font-family:"JetBrains Mono",monospace;font-size:13px;fill:var(--accent);font-weight:700}
+        </style>
+        <!-- edges -->
+        <line class="el" x1="150" y1="112" x2="150" y2="256"/>
+        <line class="el" x1="172" y1="102" x2="416" y2="268"/>
+        <line class="el" x1="490" y1="102" x2="452" y2="268"/>
+        <!-- edge labels -->
+        <text class="pl" x="160" y="190">51%</text>
+        <text class="pl" x="278" y="182">10%</text>
+        <text class="pl" x="478" y="186">41%</text>
+        <!-- A -->
+        <circle class="nb" cx="150" cy="84" r="30"/>
+        <text class="nl nbi" x="150" y="90" text-anchor="middle">A</text>
+        <text class="lab" x="150" y="130" text-anchor="middle">种子</text>
+        <!-- B -->
+        <circle class="nb" cx="490" cy="84" r="30"/>
+        <text class="nl nbi" x="490" y="90" text-anchor="middle">B</text>
+        <text class="lab" x="490" y="130" text-anchor="middle">种子</text>
+        <!-- A11 -->
+        <circle class="nbl" cx="150" cy="300" r="30"/>
+        <text class="nl" x="150" y="306" text-anchor="middle">A11</text>
+        <text class="lab" x="150" y="342" text-anchor="middle">0.51 &gt; 0.50</text>
+        <!-- A12 -->
+        <circle class="nbl" cx="430" cy="300" r="30"/>
+        <text class="nl" x="430" y="306" text-anchor="middle">A12</text>
+        <text class="sum" x="430" y="344" text-anchor="middle">= 0.51 &gt; 0.50</text>
+        <!-- accumulation callout -->
+        <text class="lab" x="430" y="250" text-anchor="middle">10% + 41%</text>
+      </svg>
+      <figcaption>A、B 为种子；<b>A11</b> = 51% 直接染黑，<b>A12</b> = 10%（A）+ 41%（B）= 51% 跨父累加后染黑——恰好 50% 则不成立。</figcaption>
+    </div>
+    <div class="callout teal"><b>本口径的边界：</b>这是「多数控股」判定，不是法律意义上的控制认定——只看股权比例、只看直接持股，不处理代持与一致行动、表决权≠股权、VIE 协议控制、跨链有效持股折算；股东里的自然人/境外主体等非公司节点不参与传播。名单接入（名称 → company_id）对不上就打日志跳过，不阻塞本轮。</div>
+  </section>
+
+  <!-- 02 -->
+  <section class="sec" id="arch">
+    <div class="sec-head"><span class="sec-num">02</span><h2>总体架构：拉取与计算解耦</h2></div>
+    <div class="flow">
+      <div class="step"><div class="t">采集层</div><div class="s">天眼查 investtree 调用器：限流 / 重试 / 退避 / 并发，响应落缓存</div></div>
+      <span class="arrow">→</span>
+      <div class="step"><div class="t">存储层</div><div class="s">MySQL：run / company / edge / seed / black_cause(+cause_edge) / api_cache，归一化带权有向图</div></div>
+      <span class="arrow">→</span>
+      <div class="step"><div class="t">传播层</div><div class="s">BFS 不动点：seeds → 黑Share 累加 → 判黑 → 入队再扩散</div></div>
+      <span class="arrow">→</span>
+      <div class="step"><div class="t">审核 / 调度</div><div class="s">black_cause + 贡献边逐条审查；每日全量重跑（内存计算 → 批量落库），run 表记耗时与调用量</div></div>
+    </div>
+    <div class="callout"><b>核心理念：</b>拉取与计算分离，且本轮计算<b>只在内存里进行</b>——API 结果先落 <code>api_cache</code>，遍历完全结束后再一次性批量写业务表。因此中途停止 = 数据库零变化，重跑没有任何残留（缓存写一半无所谓）。注意 TTL 与运行频率要匹配：TTL 等于运行间隔时，等于每轮全量回源，需按 API 配额反推刷新策略。</div>
+  </section>
+
+  <!-- 03 -->
+  <section class="sec" id="schema">
+    <div class="sec-head"><span class="sec-num">03</span><h2>数据模型：显示层 + 审计层</h2></div>
+    <p><code>company</code> 是<b>显示层</b>（窄、热、可索引：列表页只读它）；<code>black_cause</code> + <code>black_cause_edge</code> 是<b>审计层</b>（append-only，只记事实）；<code>edge</code> 是逐版本累积的股权图（历史保留）。每次运行对应 <code>run</code> 表里的一行，版本号由它分配；本轮产生的行都打上该版本；名单按并集累积，一旦置黑不再回退。</p>
+
+    <p class="kicker">1 · 运行记录（版本 / 起止时间 / 本轮 API 调用量）</p>
+<pre><code>CREATE TABLE run (
+  version     BIGINT AUTO_INCREMENT PRIMARY KEY,   <span class="c">-- 版本号：自增即分配，天然并发安全</span>
+  started_at  DATETIME NOT NULL,                   <span class="c">-- 本轮开始时间</span>
+  finished_at DATETIME NULL,                       <span class="c">-- 落库完成时间；NULL = 还在跑或被打断</span>
+  status      VARCHAR(16) NOT NULL DEFAULT <span class="k">'running'</span>,  <span class="c">-- running | ok | failed | aborted</span>
+  api_calls   INT NOT NULL DEFAULT 0,              <span class="c">-- 本轮真正发出的 API 请求数（只有 down）</span>
+  cache_hits  INT NOT NULL DEFAULT 0,              <span class="c">-- 命中缓存、没发请求的次数</span>
+  error       VARCHAR(512) NULL                    <span class="c">-- 失败原因（可选）</span>
+);</code></pre>
+    <div class="callout teal"><b>run 表的三个用途：</b>① 分配版本号——自增主键插入即定，不再用 <code>SELECT MAX(version)+1</code>；② 记录耗时与结果，<code>status</code> 让「跑完了」和「中途停了」能区分开；③ <code>api_calls</code> 是唯一能回答「这一轮到底花了多少次调用」的地方，可直接和天眼查账单逐轮对账。强杀进程时 run 行会停在 <code>running</code>，下次启动把 <code>started_at</code> 超时的 running 记录标成 <code>aborted</code> 即可。</div>
+
+    <p class="kicker">2 · 公司（显示层：列表页只读这一张）</p>
+<pre><code>CREATE TABLE company (
+  id          BIGINT PRIMARY KEY,              <span class="c">-- 天眼查公司 id</span>
+  name        VARCHAR(255) NOT NULL,
+  credit_code VARCHAR(64),
+  reg_status  VARCHAR(32),
+  is_black    TINYINT   NOT NULL DEFAULT 0,    <span class="c">-- 当前状态：只按最新版推进，不回退</span>
+  black_time  DATETIME NULL,
+  <span class="k">version</span>     BIGINT    NOT NULL,              <span class="c">-- 本次运行版本</span>
+  created_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at  DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  KEY idx_name (name), KEY idx_credit (credit_code)
+);</code></pre>
+
+    <p class="kicker">3 · 直接持股边（归一化带权有向图）</p>
+<pre><code>CREATE TABLE edge (
+  id         BIGINT AUTO_INCREMENT PRIMARY KEY,
+  parent_id  BIGINT NOT NULL,
+  child_id   BIGINT NOT NULL,
+  percent    DECIMAL(8,5) NOT NULL,            <span class="c">-- 直接持股比例 0.00000 ~ 1.00000</span>
+  source     VARCHAR(32) DEFAULT 'investtree-down',
+  fetched_at DATETIME NOT NULL,
+  <span class="k">version</span>    BIGINT NOT NULL,               <span class="c">-- 本轮刷新的版本；每轮一份，历史全部保留</span>
+  UNIQUE KEY uk_parent_child_ver (parent_id, child_id, <span class="k">version</span>),   <span class="c">-- 同一对父子每轮一行</span>
+  KEY idx_child (child_id),                    <span class="c">-- 反查某公司全部父公司</span>
+  KEY idx_ver (<span class="k">version</span>)                      <span class="c">-- 按版本整份取图</span>
+);</code></pre>
+
+    <p class="kicker">4 · 染黑依据 + 贡献边（审计层，append-only）</p>
+<pre><code>CREATE TABLE black_cause (
+  company_id  BIGINT PRIMARY KEY,              <span class="c">-- 一家公司一生只有一条：它只会黑一次</span>
+  <span class="k">version</span>     BIGINT NOT NULL,               <span class="c">-- 判定版本</span>
+  cause_type  VARCHAR(16) NOT NULL,            <span class="c">-- 'seed' 初始名单 | 'sum_gt_50' 穿透触发</span>
+  sum_percent DECIMAL(8,5) NULL,               <span class="c">-- = cause_edge 各行 percent 之和</span>
+  data_as_of  DATETIME NOT NULL,               <span class="c">-- 依据数据时间（贡献边里最旧的 fetched_at）</span>
+  created_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_ver (version)
+);
+CREATE TABLE black_cause_edge (
+  company_id BIGINT NOT NULL,                  <span class="c">-- 被染黑的公司</span>
+  parent_id  BIGINT NOT NULL,                  <span class="c">-- 计入判定的黑父</span>
+  percent    DECIMAL(8,5) NOT NULL,            <span class="c">-- 判定当刻的持股比例</span>
+  PRIMARY KEY (company_id, parent_id),
+  KEY idx_parent (parent_id),
+  CONSTRAINT fk_cause_edge FOREIGN KEY (company_id) REFERENCES black_cause(company_id)
+);</code></pre>
+    <div class="callout"><b>只记贡献边：</b>染黑依据就是这些黑父与比例，逐条可复算；非黑股东不参与判定，不落表。所以不需要反向拉股东，一次 up 调用都没有。</div>
+
+    <p class="kicker">5 · 初始黑名单种子表（可增量维护）</p>
+<pre><code>CREATE TABLE blacklist_seed (
+  id             BIGINT AUTO_INCREMENT PRIMARY KEY,
+  company_id     BIGINT NOT NULL DEFAULT 0,    <span class="c">-- 0 = 未对齐；别用 NULL：唯一索引视 NULL 互不相等，会堆重复行</span>
+  credit_code    VARCHAR(64),
+  name           VARCHAR(255) NOT NULL,        <span class="c">-- 未对齐时靠它去重，所以不能为 NULL</span>
+  source         VARCHAR(32) NOT NULL,         <span class="c">-- OFAC / 欧盟 / 自建…</span>
+  effective_from DATETIME NOT NULL,            <span class="c">-- 生效日</span>
+  effective_until DATETIME NULL,               <span class="c">-- 失效日，NULL=长期有效</span>
+  created_at     DATETIME DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uk_company_eff (company_id, effective_from),
+  UNIQUE KEY uk_src_name_eff (source, name, effective_from)   <span class="c">-- 未对齐种子的去重</span>
+);
+<span class="c">-- 运行时取「当前有效」种子</span>
+SELECT * FROM blacklist_seed
+WHERE effective_from <= NOW()
+  AND (effective_until IS NULL OR effective_until > NOW());</code></pre>
+    <div class="callout teal"><b>与版本解耦的表：</b><code>blacklist_seed</code> 是每次运行的「输入」而非输出，版本由其产生的行承载；<code>api_cache</code> 只是原始缓存、与判黑逻辑无关。<code>black_cause_edge</code> 不再单独带版本——它通过 <code>company_id</code> 继承 <code>black_cause</code> 的版本，同一份事实只存一次。</div>
+
+    <p class="kicker">6 · API 响应缓存：无过期时间字段</p>
+<pre><code>CREATE TABLE api_cache (
+  cache_key  VARCHAR(512) PRIMARY KEY,   <span class="c">-- 标准化后的公司名（normalize_name 的结果）</span>
+  payload    JSON NOT NULL,
+  fetched_at DATETIME NOT NULL            <span class="c">-- 有效与否由「配置 TTL + fetched_at」现算</span>
+);</code></pre>
+  </section>
+
+  <!-- 04 -->
+  <section class="sec" id="algo">
+    <div class="sec-head"><span class="sec-num">04</span><h2>核心算法：BFS 不动点扩散</h2></div>
+
+    <p class="kicker">A · 数据拉取（接口只支持 keyword=公司名，缓存 key 就是标准化公司名）</p>
+<pre><code>INVESTTREE = <span class="k">"http://open.api.tianyancha.com/services/v3/open/investtree"</span>
+<span class="c"># 实际请求：?flag=2&amp;dir=down&amp;keyword={公司名}&amp;minPercent=0&amp;maxPercent=1</span>
+
+<span class="k">def</span> normalize_name(s):
+    <span class="c"># 全角/半角、大小写、空白归一：同一家公司只有一份缓存，不因写法差异重复拉</span>
+    <span class="k">return</span> unicodedata.normalize(<span class="k">"NFKC"</span>, s).strip().replace(<span class="k">" "</span>, <span class="k">""</span>).lower()
+
+<span class="k">def</span> is_fresh(row, cfg):
+    <span class="k">return</span> (now_utc() - row.fetched_at).total_seconds() &lt; cfg.api_ttl_seconds   <span class="c"># 不是 .seconds</span>
+
+<span class="k">def</span> cache_key_of(name):
+    <span class="c"># 接口按名称查，缓存 key 就用标准化后的公司名</span>
+    <span class="k">return</span> normalize_name(name)
+
+<span class="k">def</span> children_of(P, stats):
+    <span class="c"># 只取 P 的直接持股孩子；深层节点的 percent 不可信，不参与判定</span>
+    key = cache_key_of(P.name)
+    row = cache_get(key)
+    <span class="k">if</span> row <span class="k">and</span> is_fresh(row, cfg):
+        stats.cache_hits += 1                 <span class="c"># 命中缓存，不算调用量</span>
+        kids = parse_children(row.payload, expect_name=P.name, expect_id=P.id)
+        <span class="k">return</span> kids <span class="k">if</span> kids <span class="k">is not</span> <span class="k">None</span> <span class="k">else</span> []   <span class="c"># 对不上同样跳过本轮</span>
+    stats.api_calls += 1                      <span class="c"># 真发请求才计数，最后写进 run 表</span>
+    tree = tianyancha.investtree(flag=2, dir=<span class="k">"down"</span>, keyword=P.name,    <span class="c"># 接口只认名称</span>
+                                 minPercent=0, maxPercent=1)
+    children = parse_children(tree, expect_name=P.name, expect_id=P.id)   <span class="c"># 先校验</span>
+    <span class="k">if</span> children <span class="k">is</span> <span class="k">None</span>:
+        <span class="k">return</span> []                        <span class="c"># 不一致：本轮跳过这家，坏数据不进缓存</span>
+    cache_upsert(key, tree, fetched_at=now_utc())        <span class="c"># 后入缓存：校验不过的坏数据不进缓存</span>
+    <span class="k">return</span> children
+
+<span class="k">def</span> parse_children(payload, expect_name, expect_id=<span class="k">None</span>):
+    result = payload[<span class="k">'result'</span>]
+    <span class="c"># 按名称查会撞车：只认名称一致、且 id 已知时 id 也一致的那个候选</span>
+    node = <span class="k">next</span>((n <span class="k">for</span> n <span class="k">in</span> result
+                 <span class="k">if</span> normalize_name(n[<span class="k">'name'</span>]) == normalize_name(expect_name)
+                 <span class="k">and</span> (expect_id <span class="k">is</span> <span class="k">None</span> <span class="k">or</span> n[<span class="k">'id'</span>] == expect_id)), <span class="k">None</span>)
+    <span class="k">if</span> node <span class="k">is</span> <span class="k">None</span>:                   <span class="c"># 对不上：打日志直接丢弃，不抛异常、不人工确认</span>
+        log.warning(<span class="k">"investtree 候选与查询不一致，跳过：expect=%s id=%s got=%s"</span>,
+                    expect_name, expect_id, [(n[<span class="k">'id'</span>], n[<span class="k">'name'</span>]) <span class="k">for</span> n <span class="k">in</span> result])
+        <span class="k">return</span> <span class="k">None</span>
+    pct_of, name_of = {}, {}
+    <span class="k">for</span> c <span class="k">in</span> node[<span class="k">'children'</span>]:
+        cid, pct = c[<span class="k">'id'</span>], Decimal(c[<span class="k">'percent'</span>])
+        <span class="k">assert</span> 0 &lt;= pct &lt;= 1           <span class="c"># 口径自检：接口若是 0~100 口径，这里必须报错</span>
+        <span class="k">if</span> cid <span class="k">not in</span> pct_of <span class="k">or</span> pct &gt; pct_of[cid]:
+            pct_of[cid], name_of[cid] = pct, c[<span class="k">'name'</span>]      <span class="c"># 同边去重，与 UNIQUE 语义一致</span>
+    <span class="k">return</span> [(cid, name_of[cid], pct) <span class="k">for</span> cid, pct <span class="k">in</span> pct_of.items()]</code></pre>
+    <div class="callout"><b>名称查、id 存：</b>请求只能传 <code>keyword=名称</code>，但返回节点里带 <code>id</code>——首次成功解析后把 <code>id</code> 落进 <code>company.id</code>（名单对齐时落进 <code>seed_mapping</code>），之后图、边、证据链全用 id 串联，只有「取数」这一步依赖名称。缓存 key 就是归一化后的公司名，逐轮复用。</div>
+
+    <p class="kicker">B · 传播主流程（内存全量计算 → 结束时批量落库）</p>
+<pre><code>THRESHOLD = Decimal(<span class="k">"0.5"</span>)   <span class="c"># 严格大于；用 Decimal 避开浮点误差</span>
+
+<span class="k">def</span> propagate(seeds, stats):
+    black     = set(seeds)                  <span class="c"># 每轮从种子出发全量重算，只增不减</span>
+    queue     = deque(seeds)
+    share     = defaultdict(Decimal)        <span class="c"># child_id -> 本轮黑父持股之和</span>
+    contrib   = defaultdict(dict)           <span class="c"># child_id -> {parent_id: percent}，贡献边来源</span>
+    companies = {}                          <span class="c"># 本轮见到的公司 id -> name</span>
+    edges     = []                          <span class="c"># 本轮到访的边，攒到最后一起写</span>
+
+    <span class="k">while</span> queue:
+        P = queue.popleft()
+        <span class="k">for</span> cid, cname, pct <span class="k">in</span> children_of(P, stats):
+            companies[cid] = cname
+            edges.append((P.id, cid, pct))
+            contrib[cid][P.id] = pct        <span class="c"># 先记账：P 已是黑父</span>
+            <span class="k">if</span> cid <span class="k">in</span> black:            <span class="c"># 已黑（种子或本轮先染）只留证据，不重复判定</span>
+                <span class="k">continue</span>
+            share[cid] += pct
+            <span class="k">if</span> share[cid] &gt; THRESHOLD:
+                black.add(cid); queue.append(cid)     <span class="c"># 新黑公司自身继续向下扩散，不限层</span>
+    <span class="k">return</span> black, companies, contrib, edges
+
+<span class="k">def</span> run_daily():
+    stats = RunStats()                      <span class="c"># api_calls / cache_hits 计数器，见 A</span>
+    v, started_at = start_run()             <span class="c"># INSERT INTO run(status='running') → 自增得到 version</span>
+    <span class="k">try</span>:
+        seeds = load_effective_seeds()      <span class="c"># 只取已对齐 company_id 的种子</span>
+        black, companies, contrib, edges = propagate(seeds, stats)
+        new_black, seed_ids = classify(black, seeds)   <span class="c"># 本轮黑集分类，见 C</span>
+        <span class="c"># 走到这里业务表一个字节都没变：中途可以随便停，下次从头算</span>
+        <span class="k">with</span> tx():                         <span class="c"># 一个事务：要么全提交，要么完全没写</span>
+            batch_upsert_company(companies, version=v)
+            batch_mark_black(black, version=v, black_time=started_at)   <span class="c"># 只影响 is_black=0 的行，影响行数即 black_added</span>
+            batch_insert_ignore_cause(black, version=v,   <span class="c"># 已有 cause 的自动忽略；data_as_of=贡献边里最旧的 fetched_at</span>
+                                      contrib=contrib)
+            batch_insert_cause_edge(new_black, contrib, version=v)    <span class="c"># 只写本轮首次染黑的贡献边（cause.version = v），append-only</span>
+            batch_upsert_edges(edges, version=v)
+            end_run(v, <span class="k">'ok'</span>, stats)         <span class="c"># finished_at=now()，写 api_calls / cache_hits / black_added</span>
+    <span class="k">except</span> BaseException:
+        end_run(v, <span class="k">'failed'</span>, stats)          <span class="c"># 失败也留下调用量，方便查配额</span>
+        <span class="k">raise</span></code></pre>
+
+    <div class="callout"><b>正确性：</b>本轮黑集从种子出发、只增不减：任何 C 能判黑，前提是它有本轮的黑父；<b>本轮每个黑父公司都会被 queue 弹出并枚举其直接孩子</b>，故 C 的全部黑父比例都会被累加，跨多父正确。Σ&gt;0.5 立即判黑入队、子代继续扩散——穿透深度不受单次响应层数约束。每公司最多入队一次 → 有环也不死循环，保证终止。<b>跨轮：</b>名单是各轮判定结果的并集（<code>company.is_black</code> 只 0→1）；每轮计算只依赖本轮种子与本轮数据，版本之间互不影响。</div>
+
+    <p class="kicker">C · 本轮黑集的来源分类（种子 / 传播推导）</p>
+<pre><code><span class="k">def</span> classify(black, seeds):
+    <span class="c"># 本轮黑集只有两类来源：</span>
+    <span class="c">#   种子     → 写一条 cause_type='seed'</span>
+    <span class="c">#   推导出的 → cause_type='sum_gt_50' + 贡献边</span>
+    <span class="c"># 重复写由 black_cause 主键（company_id）+ INSERT IGNORE 兜底：同轮重复推出、或之后又被推出都不会覆盖首次记录</span>
+    <span class="c"># 贡献边同理：只在 cause 本轮首次写入时落（写边时按 cause.version = 本轮过滤）</span>
+    seed_ids  = {s.id <span class="k">for</span> s <span class="k">in</span> seeds}
+    new_black = black - seed_ids
+    <span class="k">return</span> new_black, seed_ids</code></pre>
+    <div class="callout"><b>异常分级（哪些该炸、哪些该隔离）：</b>① <b>配置类错误</b>（percent 口径不是 0~1、接口签名变化）→ 启动自检即中止，别开跑；② <b>外部数据异常</b>：名称不符、多候选、id 不符 → 打日志跳过该节点，不阻塞整轮；percent 越界等 → 先重试退避，仍失败则隔离该节点 + 告警，<b>默认整轮失败</b>（批量落库，零副作用），只有显式打开降级模式才允许本轮标 <code>degraded</code> 后继续。</div>
+  </section>
+
+  <!-- 05 -->
+  <section class="sec" id="audit">
+    <div class="sec-head"><span class="sec-num">05</span><h2>为什么染黑：可审查的证据链</h2></div>
+    <p>每条染黑落一条 <code>black_cause</code> + 一组 <code>black_cause_edge</code>：cause 记触发原因、黑方持股之和与数据时间，cause_edge 记计入判定的每个黑父及其比例。一家公司只会黑一次，所以这条依据就是它全部的判定记录。</p>
+    <div class="tbl-wrap">
+      <table>
+        <thead><tr><th>公司</th><th>触发原因</th><th class="num">黑方持股之和</th><th>贡献黑父（计入判定）</th><th class="num">数据版本</th></tr></thead>
+        <tbody>
+          <tr><td>A11</td><td><span class="blk"></span>穿透 sum_gt_50</td><td class="num">0.51</td><td><code>A</code> 0.51</td><td class="num">run 42</td></tr>
+          <tr><td>A12</td><td><span class="blk"></span>穿透 sum_gt_50</td><td class="num">0.51</td><td><code>A</code> 0.10 + <code>B</code> 0.41</td><td class="num">run 42</td></tr>
+          <tr><td>A · B</td><td>初始名单 seed</td><td class="num">—</td><td>—</td><td class="num">run 42</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>只记黑父：非黑股东不参与判定，不落表。</p>
+    <p class="kicker">查询：A12 为何染黑（一条依据 + 贡献边）</p>
+<pre><code>SELECT * FROM black_cause WHERE company_id = &lt;A12&gt;;
+<span class="c">-- 计入判定的黑父：A 10% + B 41% = 51% &gt; 50%</span>
+SELECT * FROM black_cause_edge WHERE company_id = &lt;A12&gt;;</code></pre>
+  </section>
+
+  <!-- 06 -->
+  <section class="sec" id="version">
+    <div class="sec-head"><span class="sec-num">06</span><h2>版本机制：每次跑 = 一个新版本</h2></div>
+    <p><code>run</code> 表负责分配版本并记录耗时与调用量；<code>version</code> 同时落在 company / edge / black_cause 上，<code>black_cause_edge</code> 通过 <code>company_id</code> 继承版本，不重复存。</p>
+    <ul>
+      <li><b>run</b>：一行 = 一次运行；<code>version</code> 由自增主键分配，<code>started_at/finished_at/status</code> 记起止与结果，<code>api_calls / cache_hits / black_added</code> 记本轮用量与产出。</li>
+      <li><b>company.is_black</b>：并集累积，一旦为 1 永不为 0；它是显示结论，不代表「当前数据下仍成立」。</li>
+      <li><b>black_cause</b>：一家公司一条，记录它的染黑依据与判定版本；append-only。</li>
+      <li><b>black_cause_edge</b>：首次染黑时的贡献黑父与比例；append-only。</li>
+      <li><b>edge</b>：每轮一份图快照（<code>version</code> 进唯一键），历史全部保留；事务里批量 upsert。代价是表按轮增长。</li>
+      <li><b>并发安全</b>：版本 = run 的自增主键，插入即确定，不再需要 <code>SELECT MAX(version)+1</code>。</li>
+      <li><b>调度约束</b>：<code>run_daily</code> 建议<b>单实例串行</b>。edge 按版本累积后，叠加运行不再互相覆盖，但会多出一份图快照，读图必须指定 <code>version</code>；防呆可以给 run 表加"至多一行 running"的唯一约束（MySQL 8 函数索引），或在调度侧加锁。</li>
+    </ul>
+    <div class="ver"><b>version</b> = run 级，贯穿 run / company / edge / cause；名单并集累积 ⇒ 状态只推进，判定依据全在 cause + cause_edge。</div>
+  </section>
+
+  <!-- 07 -->
+  <section class="sec" id="viz">
+    <div class="sec-head"><span class="sec-num">07</span><h2>网状可视化预留</h2></div>
+    <p>先把边界说清楚：<code>edge</code> 收录的是<b>「本轮黑集的直接下游」子图</b>，不是全网带权图。传播只从黑父向下枚举，非黑公司的孩子不会被采集；而且每个版本是独立的一份图，某公司本轮没再被推导出来，这一版里就没有它的出边——名单在增长，单版本的图却可能变小，两者本就不等价。历史版本都在表里，按 <code>version</code> 取对应那份。</p>
+    <ul>
+      <li><b>能支撑的查询</b>：从任一黑节点向下查它的直接下游；在黑节点之间沿穿透链上下走；配合 <code>black_cause_edge</code> 高亮某条黑边的来龙。</li>
+      <li><b>不能支撑的查询</b>：非黑节点的下游「N 跳所有邻居」——数据根本没采。真要做网状探索，就把采集扩成独立 job（对目标节点按需做 N 跳扩展，成本单独预算），不要挂在每日传播里。</li>
+      <li><b>黑边来龙可高亮</b>：<code>black_cause_edge</code> 里的贡献父，让每条黑边的「来龙」在图上可高亮展示。</li>
+    </ul>
+    <p class="kicker">子图查询：以 root 为中心的 N 跳上下图，供 vis-network / d3 渲染</p>
+<pre><code><span class="k">def</span> subgraph(root, up=3, down=3, version=<span class="k">None</span>):   <span class="c"># version=None → 取最新一份图</span>
+    nodes, links = {}, {}
+    <span class="c"># BFS 双向：down 查 edge.parent_id=root，up 查 edge.child_id=root</span>
+    <span class="c"># 每条边查询都带 WHERE version = ?（up 只对黑节点有效）</span>
+    <span class="c"># 每节点收 (id, name, is_black, cause_type)，每边收 (parent, child, percent)</span>
+    <span class="k">return</span> {<span class="k">"nodes"</span>: list(nodes.values()), <span class="k">"links"</span>: list(links.values())}</code></pre>
+    <div class="grid2">
+      <div class="card"><span class="tag red">节点</span><span class="tag">vis-network / d3</span>
+        <p style="margin-top:10px">颜色区分：黑（染黑原因色）/ 种子 / 正常；点黑节点下钻展开其父与子，天然网状可缩放。</p></div>
+      <div class="card"><span class="tag">Neo4j</span>
+        <p style="margin-top:10px">公司量达百万级、网状查询变慢时，把 company+edge+cause 一键导入图数据库（<code>()-[:HOLDS{percent}]->()</code>）。源头表已是标准图，迁移无损。</p></div>
+    </div>
+  </section>
+
+  <!-- 08 -->
+  <section class="sec" id="eng">
+    <div class="sec-head"><span class="sec-num">08</span><h2>工程要点</h2></div>
+    <ul>
+      <li><b>阈值边界</b>：统一 <code>&gt; 0.5</code>（绝不用 <code>&gt;=</code>）；percent 用 <code>Decimal</code> 而非 float。源数据本身有舍入，建议对 |Σ − 0.5| 极小的判定打标抽查，不要让它静默决定结果。</li>
+      <li><b>幂等可重跑</b>：每轮从当前有效种子全量重算，结果只增不减；制裁名单更新 = 改 seed 表 → 重跑 → 新黑进名单，已黑的永不移出（并集语义）。</li>
+      <li><b>计算与落库分离</b>：遍历全程只在内存，结束时一个事务批量写 company / cause / cause_edge / edge。中途停止 = 数据库零变化，下次从头重跑；<code>api_cache</code> 实时写，是唯一的中间态，丢了重拉即可。</li>
+      <li><b>缓存 TTL</b>：由「配置 TTL + fetched_at」现算；TTL 需大于运行间隔，否则每轮都全量回源。审计的 <code>data_as_of</code> 取贡献边里最旧的 <code>fetched_at</code>。</li>
+      <li><b>API 预算</b>：每个黑父 1 次 down（没有 up 调用），乘以数万公司的规模；需 QPS 限流 + 指数退避 + 有界并发，配额按最坏情况算。每轮真实用量记在 <code>run.api_calls</code>，可逐轮和账单对账。</li>
+      <li><b>多路径与环</b>：靠 <code>share</code> 累加 + <code>black</code> 去重入队，天然处理多父与环。</li>
+      <li><b>名单接入</b>：接口按名称查（<code>keyword</code>），种子第一次解析出的 id 落进 <code>seed_mapping</code>；名称对不上（多候选、id 不符）打日志跳过，本轮不参与传播。</li>
+    </ul>
+  </section>
+
+  <footer>股权穿透黑名单系统 · 设计文档 v1.1<br>规则：Σ 黑方直接持股 &gt; 0.5 严格成立即染黑，穿透深度不受单次响应层数限制；名单为各版本判定并集（只增不减），每轮从种子全量重算、结束后批量落库。</footer>
+</div>
+
+</body>
+</html>
