@@ -1,0 +1,2616 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="《Claude Code 团队如何做代码审查》中文翻译。Claude Code 团队如何借助自动验证、AI 审查、风险分级人工批准、合并队列与快速回滚，在智能体大规模写代码时维持质量。">
+  <meta name="color-scheme" content="light">
+  <title>Claude Code 团队如何做代码审查｜中文翻译</title>
+  <style>
+    :root {
+      --paper: #f3efe5;
+      --paper-deep: #e8e1d3;
+      --paper-light: #fbf8f0;
+      --ink: #171715;
+      --ink-soft: #393832;
+      --muted: #6c675d;
+      --line: #c9c0af;
+      --line-dark: #4b4841;
+      --accent: #e64b2d;
+      --accent-soft: #f4c7b9;
+      --green: #48624f;
+      --blue: #315d78;
+      --serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", Georgia, serif;
+      --sans: "Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei", Arial, sans-serif;
+      --mono: "SFMono-Regular", "Cascadia Code", Consolas, "Liberation Mono", monospace;
+      --measure: 50rem;
+      --shadow: 9px 9px 0 rgba(23, 23, 21, 0.12);
+    }
+
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      scroll-padding-top: 6.5rem;
+    }
+
+    body {
+      margin: 0;
+      background:
+        radial-gradient(circle at 8% 4%, rgba(230, 75, 45, 0.08), transparent 25rem),
+        radial-gradient(circle at 92% 24%, rgba(49, 93, 120, 0.07), transparent 30rem),
+        var(--paper);
+      color: var(--ink);
+      font-family: var(--sans);
+      font-size: 18px;
+      line-height: 1.82;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+
+    ::selection {
+      background: var(--accent);
+      color: #fff;
+    }
+
+    a {
+      color: inherit;
+      text-decoration-color: var(--accent);
+      text-decoration-thickness: 1px;
+      text-underline-offset: 0.2em;
+    }
+
+    a:hover {
+      color: var(--accent);
+      text-decoration-thickness: 2px;
+    }
+
+    a:focus-visible,
+    button:focus-visible {
+      outline: 3px solid var(--accent);
+      outline-offset: 4px;
+    }
+
+    .skip-link {
+      position: fixed;
+      top: 0.75rem;
+      left: 0.75rem;
+      z-index: 999;
+      padding: 0.65rem 1rem;
+      background: var(--ink);
+      color: var(--paper-light);
+      transform: translateY(-180%);
+      transition: transform 160ms ease;
+    }
+
+    .skip-link:focus {
+      transform: translateY(0);
+    }
+
+    .progress {
+      position: fixed;
+      inset: 0 0 auto;
+      z-index: 100;
+      height: 4px;
+      pointer-events: none;
+    }
+
+    .progress__bar {
+      display: block;
+      width: 0;
+      height: 100%;
+      background: var(--accent);
+      transition: width 80ms linear;
+    }
+
+    .site-header {
+      position: sticky;
+      top: 0;
+      z-index: 90;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1.5rem;
+      min-height: 4.4rem;
+      padding: 0.8rem clamp(1.1rem, 4vw, 3.2rem);
+      border-bottom: 1px solid rgba(23, 23, 21, 0.22);
+      background: rgba(243, 239, 229, 0.88);
+      backdrop-filter: blur(14px);
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.7rem;
+      color: var(--ink);
+      font-family: var(--mono);
+      font-size: 0.76rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-decoration: none;
+      text-transform: uppercase;
+    }
+
+    .brand::before {
+      width: 0.72rem;
+      height: 0.72rem;
+      background: var(--accent);
+      border-radius: 50%;
+      content: "";
+    }
+
+    .brand span {
+      padding-left: 0.7rem;
+      border-left: 1px solid var(--line);
+      color: var(--muted);
+      font-weight: 500;
+    }
+
+    .header-link {
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      letter-spacing: 0.04em;
+      text-decoration: none;
+    }
+
+    .header-link:hover {
+      color: var(--accent);
+    }
+
+    .article-header {
+      width: min(100%, 86rem);
+      margin: 0 auto;
+      padding: clamp(3.5rem, 8vw, 8rem) clamp(1.25rem, 5vw, 4.5rem) clamp(2.5rem, 5vw, 4.5rem);
+      border-bottom: 1px solid var(--line);
+    }
+
+    .eyebrow {
+      display: flex;
+      align-items: center;
+      gap: 0.8rem;
+      margin: 0 0 1.5rem;
+      color: var(--accent);
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.13em;
+      text-transform: uppercase;
+    }
+
+    .eyebrow::after {
+      width: min(8rem, 18vw);
+      height: 1px;
+      background: currentColor;
+      content: "";
+    }
+
+    h1 {
+      max-width: 14ch;
+      margin: 0;
+      font-family: var(--serif);
+      font-size: clamp(3.25rem, 8vw, 7.2rem);
+      font-weight: 900;
+      letter-spacing: -0.065em;
+      line-height: 1.02;
+    }
+
+    .title-product,
+    .title-cn {
+      display: inline;
+    }
+
+    .dek {
+      max-width: 58rem;
+      margin: clamp(1.8rem, 4vw, 3.3rem) 0 0;
+      color: var(--ink-soft);
+      font-family: var(--serif);
+      font-size: clamp(1.2rem, 2.2vw, 1.62rem);
+      line-height: 1.72;
+    }
+
+    .english-title {
+      max-width: 58rem;
+      margin: 0 0 1.2rem;
+      color: var(--muted);
+      font-family: var(--serif);
+      font-size: clamp(1.05rem, 2vw, 1.35rem);
+      font-style: italic;
+      letter-spacing: -0.01em;
+      line-height: 1.5;
+    }
+
+    .meta-grid {
+      display: grid;
+      grid-template-columns: minmax(14rem, 1.5fr) 0.7fr 0.7fr;
+      gap: 1.5rem;
+      max-width: 58rem;
+      margin: clamp(2rem, 4vw, 3.5rem) 0 0;
+      padding-top: 1.3rem;
+      border-top: 1px solid var(--line);
+    }
+
+    .meta-grid dt {
+      margin: 0 0 0.35rem;
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 0.67rem;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+
+    .meta-grid dd {
+      margin: 0;
+      font-size: 0.92rem;
+      line-height: 1.5;
+    }
+
+    .translation-note {
+      max-width: 58rem;
+      margin: 1.5rem 0 0;
+      color: var(--muted);
+      font-size: 0.8rem;
+      line-height: 1.7;
+    }
+
+    .translation-note a {
+      color: var(--ink-soft);
+    }
+
+    .language-nav {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: stretch;
+      gap: 0.55rem;
+      max-width: 58rem;
+      margin-top: 1.8rem;
+      padding-top: 1.1rem;
+      border-top: 1px solid var(--line);
+    }
+
+    .language-nav a {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.65rem;
+      padding: 0.65rem 0.9rem;
+      border: 1px solid var(--ink);
+      background: var(--paper-light);
+      font-size: 0.8rem;
+      text-decoration: none;
+    }
+
+    .language-nav a:hover {
+      background: var(--ink);
+      color: var(--paper-light);
+    }
+
+    .language-nav a span {
+      color: var(--accent);
+      font-family: var(--mono);
+      font-size: 0.64rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+    }
+
+    .language-nav a:hover span {
+      color: var(--accent-soft);
+    }
+
+    .language-nav__note {
+      align-self: center;
+      color: var(--muted);
+      font-size: 0.74rem;
+    }
+
+    .source-layout {
+      display: grid;
+      grid-template-columns: minmax(10rem, 14rem) minmax(0, var(--measure));
+      align-items: start;
+      justify-content: center;
+      gap: clamp(2.5rem, 7vw, 7rem);
+      width: min(100%, 82rem);
+      margin: 0 auto;
+      padding: clamp(2.5rem, 6vw, 5.5rem) clamp(1.25rem, 5vw, 4.5rem);
+      border-bottom: 1px solid var(--line);
+      scroll-margin-top: 6rem;
+    }
+
+    .source-rail {
+      position: sticky;
+      top: 6.25rem;
+    }
+
+    .source-rail__label {
+      margin: 0 0 0.8rem;
+      color: var(--accent);
+      font-family: var(--mono);
+      font-size: 0.68rem;
+      font-weight: 700;
+      letter-spacing: 0.13em;
+      text-transform: uppercase;
+    }
+
+    .source-rail__note {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.78rem;
+      line-height: 1.65;
+    }
+
+    .source-article {
+      min-width: 0;
+      font-family: Georgia, "Times New Roman", var(--serif);
+      font-size: 1.02rem;
+      line-height: 1.78;
+    }
+
+    .source-article p {
+      margin: 1.2em 0;
+    }
+
+    .source-article .source-title {
+      max-width: none;
+      margin: 0 0 1rem;
+      padding: 0;
+      border: 0;
+      font-family: Georgia, "Times New Roman", var(--serif);
+      font-size: clamp(2.3rem, 5vw, 4rem);
+      font-weight: 800;
+      letter-spacing: -0.045em;
+      line-height: 1.05;
+    }
+
+    .source-article .source-dek {
+      margin: 1.5rem 0 0;
+      color: var(--ink-soft);
+      font-family: Georgia, "Times New Roman", var(--serif);
+      font-size: 1.25rem;
+      line-height: 1.68;
+    }
+
+    .source-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.4rem 1.2rem;
+      margin: 1.5rem 0 0;
+      padding-top: 1rem;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 0.68rem;
+      line-height: 1.55;
+    }
+
+    .source-article h2 {
+      max-width: none;
+      margin: 4.5rem 0 1.2rem;
+      padding-top: 1.1rem;
+      border-top: 2px solid var(--ink);
+      font-family: Georgia, "Times New Roman", var(--serif);
+      font-size: clamp(1.95rem, 3.6vw, 2.75rem);
+      font-weight: 800;
+      letter-spacing: -0.035em;
+      line-height: 1.16;
+    }
+
+    .source-article h3 {
+      max-width: none;
+      margin: 3rem 0 1rem;
+      font-family: var(--sans);
+      font-size: 1.32rem;
+      font-weight: 800;
+      letter-spacing: -0.015em;
+      line-height: 1.4;
+    }
+
+    .source-article ul,
+    .source-article ol {
+      margin: 1.2rem 0;
+    }
+
+    .source-article li {
+      margin: 0.62rem 0;
+    }
+
+    .source-article code {
+      white-space: normal;
+    }
+
+    .source-article .table-wrap {
+      margin: 1.8rem 0 2.2rem;
+    }
+
+    .source-figure {
+      margin: 2rem 0 2.5rem;
+      padding: 1rem 1.2rem;
+      border: 1px solid var(--line);
+      border-left: 4px solid var(--accent);
+      background: rgba(251, 248, 240, 0.68);
+      font-size: 0.9rem;
+      line-height: 1.68;
+    }
+
+    .source-figure p {
+      margin: 0;
+    }
+
+    .source-figure p + p {
+      margin-top: 0.7rem;
+    }
+
+    .source-figure strong {
+      font-family: var(--mono);
+      font-size: 0.68rem;
+      letter-spacing: 0.04em;
+    }
+
+    .language-divider {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 1rem;
+      width: min(100%, 82rem);
+      margin: 0 auto;
+      padding: 2.2rem clamp(1.25rem, 5vw, 4.5rem);
+      border-top: 1px solid var(--ink);
+      border-bottom: 1px solid var(--line);
+      background: var(--paper-deep);
+      scroll-margin-top: 5.5rem;
+    }
+
+    .language-divider span {
+      color: var(--accent);
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+
+    .language-divider p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.8rem;
+      text-align: right;
+    }
+
+    .article-layout {
+      display: grid;
+      grid-template-columns: minmax(10rem, 14rem) minmax(0, var(--measure));
+      align-items: start;
+      justify-content: center;
+      gap: clamp(2.5rem, 7vw, 7rem);
+      width: min(100%, 82rem);
+      margin: 0 auto;
+      padding: clamp(2.5rem, 6vw, 5.5rem) clamp(1.25rem, 5vw, 4.5rem) 6rem;
+    }
+
+    .toc {
+      position: sticky;
+      top: 6.25rem;
+      max-height: calc(100vh - 8rem);
+      overflow: auto;
+      padding-right: 0.75rem;
+      scrollbar-width: thin;
+    }
+
+    .toc__title {
+      margin: 0 0 1rem;
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 0.67rem;
+      font-weight: 700;
+      letter-spacing: 0.13em;
+      text-transform: uppercase;
+    }
+
+    .toc ol {
+      display: grid;
+      gap: 0.2rem;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      counter-reset: toc;
+    }
+
+    .toc li {
+      counter-increment: toc;
+    }
+
+    .toc a {
+      display: grid;
+      grid-template-columns: 1.75rem 1fr;
+      gap: 0.35rem;
+      padding: 0.4rem 0;
+      color: var(--muted);
+      font-size: 0.82rem;
+      line-height: 1.45;
+      text-decoration: none;
+      transition: color 140ms ease;
+    }
+
+    .toc a::before {
+      color: var(--line);
+      font-family: var(--mono);
+      font-size: 0.66rem;
+      content: counter(toc, decimal-leading-zero);
+    }
+
+    .toc a:hover,
+    .toc a.is-active {
+      color: var(--ink);
+    }
+
+    .toc a.is-active {
+      font-weight: 700;
+    }
+
+    .article-body {
+      min-width: 0;
+    }
+
+    .article-body > p,
+    .article-body > ul,
+    .article-body > ol,
+    .article-body > h2,
+    .article-body > h3,
+    .article-body > .callout {
+      max-width: var(--measure);
+    }
+
+    .article-body .lead {
+      margin-top: 0;
+      font-family: var(--serif);
+      font-size: clamp(1.22rem, 1.9vw, 1.45rem);
+      line-height: 1.78;
+    }
+
+    .article-body p {
+      margin: 1.25em 0;
+    }
+
+    h2 {
+      margin: clamp(4.2rem, 8vw, 7rem) 0 1.5rem;
+      padding-top: 1.2rem;
+      border-top: 2px solid var(--ink);
+      font-family: var(--serif);
+      font-size: clamp(2.05rem, 4.2vw, 3.35rem);
+      font-weight: 900;
+      letter-spacing: -0.045em;
+      line-height: 1.18;
+    }
+
+    h2 .section-no {
+      display: block;
+      margin-bottom: 0.6rem;
+      color: var(--accent);
+      font-family: var(--mono);
+      font-size: 0.68rem;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+    }
+
+    h3 {
+      margin: 3.7rem 0 1.2rem;
+      font-family: var(--sans);
+      font-size: clamp(1.3rem, 2.2vw, 1.58rem);
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      line-height: 1.45;
+    }
+
+    h3 .step-no {
+      display: inline-grid;
+      place-items: center;
+      width: 1.75rem;
+      height: 1.75rem;
+      margin-right: 0.45rem;
+      border: 1px solid var(--ink);
+      border-radius: 50%;
+      font-family: var(--mono);
+      font-size: 0.7rem;
+      vertical-align: 0.08em;
+    }
+
+    strong {
+      font-weight: 800;
+    }
+
+    em {
+      font-family: var(--serif);
+    }
+
+    code {
+      padding: 0.14em 0.38em;
+      border: 1px solid var(--line);
+      border-radius: 0.2rem;
+      background: var(--paper-light);
+      font-family: var(--mono);
+      font-size: 0.82em;
+      white-space: nowrap;
+    }
+
+    ul,
+    ol {
+      margin: 1.4rem 0;
+      padding-left: 1.45rem;
+    }
+
+    li {
+      margin: 0.7rem 0;
+      padding-left: 0.35rem;
+    }
+
+    li::marker {
+      color: var(--accent);
+      font-family: var(--mono);
+      font-weight: 700;
+    }
+
+    .callout {
+      margin: 2.2rem 0;
+      padding: 1.2rem 1.4rem;
+      border-left: 4px solid var(--accent);
+      background: rgba(255, 253, 248, 0.64);
+      font-size: 0.95rem;
+    }
+
+    .callout p:first-child {
+      margin-top: 0;
+    }
+
+    .callout p:last-child {
+      margin-bottom: 0;
+    }
+
+    .table-wrap {
+      max-width: 100%;
+      margin: 2rem 0 2.5rem;
+      overflow-x: auto;
+      border: 1px solid var(--ink);
+      background: var(--paper-light);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.9rem;
+      line-height: 1.6;
+    }
+
+    th,
+    td {
+      padding: 1rem 1.05rem;
+      border-bottom: 1px solid var(--line);
+      text-align: left;
+      vertical-align: top;
+    }
+
+    th {
+      background: var(--ink);
+      color: var(--paper-light);
+      font-family: var(--mono);
+      font-size: 0.68rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+
+    tr:last-child td {
+      border-bottom: 0;
+    }
+
+    .risk {
+      display: inline-block;
+      min-width: 2.1rem;
+      padding: 0.08rem 0.38rem;
+      border: 1px solid currentColor;
+      font-family: var(--mono);
+      font-size: 0.77rem;
+      font-weight: 700;
+      text-align: center;
+    }
+
+    .risk--low {
+      color: var(--green);
+    }
+
+    .risk--mid {
+      color: var(--blue);
+    }
+
+    .risk--high {
+      color: var(--accent);
+    }
+
+    figure {
+      margin: 2.8rem 0 3.2rem;
+    }
+
+    .figure {
+      border: 1px solid var(--ink);
+      background: var(--ink);
+      color: var(--paper-light);
+      box-shadow: var(--shadow);
+    }
+
+    .figure__head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      padding: 0.85rem 1.1rem;
+      border-bottom: 1px solid var(--line-dark);
+      color: #bdb6a9;
+      font-family: var(--mono);
+      font-size: 0.66rem;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+    }
+
+    .figure__head strong {
+      color: var(--paper-light);
+      font-weight: 700;
+    }
+
+    .figure__body {
+      padding: clamp(1rem, 2.5vw, 1.8rem);
+    }
+
+    figcaption {
+      max-width: var(--measure);
+      margin-top: 1rem;
+      color: var(--muted);
+      font-size: 0.82rem;
+      line-height: 1.65;
+    }
+
+    figcaption strong {
+      color: var(--ink-soft);
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      letter-spacing: 0.04em;
+    }
+
+    .automation-legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.7rem 1.2rem;
+      margin-top: 1rem;
+      color: #bdb6a9;
+      font-size: 0.7rem;
+    }
+
+    .automation-legend span {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+
+    .automation-legend i {
+      width: 0.55rem;
+      height: 0.55rem;
+      border-radius: 50%;
+      background: currentColor;
+    }
+
+    .automation-legend .is-auto {
+      color: #a9c8b4;
+    }
+
+    .automation-legend .is-human {
+      color: #f0a48e;
+    }
+
+    .automation-legend .is-recovery {
+      color: #ecc66c;
+    }
+
+    .workflow {
+      display: grid;
+      grid-template-columns: 0.92fr 1.48fr 0.72fr 1.1fr;
+      border: 1px solid var(--line-dark);
+    }
+
+    .flow-stage {
+      min-width: 0;
+      padding: 0.9rem;
+      border-right: 1px solid var(--line-dark);
+    }
+
+    .flow-stage:last-child {
+      border-right: 0;
+    }
+
+    .stage-label {
+      margin: 0 0 0.75rem;
+      color: #a8a094;
+      font-family: var(--mono);
+      font-size: 0.6rem;
+      letter-spacing: 0.08em;
+      line-height: 1.45;
+      text-transform: uppercase;
+    }
+
+    .flow-card {
+      position: relative;
+      margin: 0.48rem 0;
+      padding: 0.62rem 0.68rem 0.62rem 0.9rem;
+      border: 1px solid #57534b;
+      background: #22221f;
+      font-size: 0.69rem;
+      line-height: 1.55;
+    }
+
+    .flow-card::before {
+      position: absolute;
+      top: 0.72rem;
+      left: 0.38rem;
+      width: 0.32rem;
+      height: 0.32rem;
+      border-radius: 50%;
+      background: #a9c8b4;
+      content: "";
+    }
+
+    .flow-card--human::before {
+      background: #f0a48e;
+    }
+
+    .flow-card--recovery::before {
+      background: #ecc66c;
+    }
+
+    .flow-card strong {
+      display: block;
+      margin-bottom: 0.15rem;
+      color: #fffaf0;
+      font-size: 0.74rem;
+      line-height: 1.45;
+    }
+
+    .flow-card span {
+      display: block;
+      color: #c1baad;
+    }
+
+    .layer-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 0.55rem;
+      max-width: 44rem;
+      margin: 0 auto;
+    }
+
+    .layer {
+      display: grid;
+      grid-template-columns: 1.8rem 1fr auto;
+      gap: 0.8rem;
+      align-items: center;
+      min-height: 3.15rem;
+      margin: 0 auto;
+      padding: 0.65rem 1rem;
+      border: 1px solid #a99f8f;
+      background:
+        radial-gradient(circle at 27% 50%, var(--ink) 0 0.22rem, transparent 0.25rem),
+        radial-gradient(circle at 68% 50%, var(--ink) 0 0.16rem, transparent 0.19rem),
+        var(--paper-light);
+      color: var(--ink);
+    }
+
+    .layer:nth-child(1) {
+      width: 100%;
+    }
+
+    .layer:nth-child(2) {
+      width: 95%;
+    }
+
+    .layer:nth-child(3) {
+      width: 90%;
+    }
+
+    .layer:nth-child(4) {
+      width: 85%;
+    }
+
+    .layer:nth-child(5) {
+      width: 80%;
+    }
+
+    .layer:nth-child(6) {
+      width: 75%;
+    }
+
+    .layer__no {
+      font-family: var(--mono);
+      font-size: 0.66rem;
+      font-weight: 700;
+    }
+
+    .layer__name {
+      font-size: 0.82rem;
+      font-weight: 800;
+      line-height: 1.35;
+    }
+
+    .layer__type {
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 0.58rem;
+      letter-spacing: 0.05em;
+      white-space: nowrap;
+    }
+
+    .rollback {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.7rem;
+      width: 70%;
+      min-height: 3.4rem;
+      margin: 0.25rem auto 0;
+      padding: 0.75rem 1rem;
+      background: var(--accent);
+      color: #fff;
+      font-size: 0.82rem;
+      font-weight: 800;
+      text-align: center;
+    }
+
+    .rollback span {
+      font-family: var(--mono);
+      font-size: 0.58rem;
+      font-weight: 500;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+
+    .eval-loop {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 0.65rem;
+    }
+
+    .loop-step {
+      min-height: 8.3rem;
+      padding: 0.85rem;
+      border: 1px solid var(--line-dark);
+      background: #22221f;
+    }
+
+    .loop-step__no {
+      display: inline-grid;
+      place-items: center;
+      width: 1.45rem;
+      height: 1.45rem;
+      margin-bottom: 0.65rem;
+      border: 1px solid #6e685d;
+      border-radius: 50%;
+      color: #bdb6a9;
+      font-family: var(--mono);
+      font-size: 0.58rem;
+    }
+
+    .loop-step strong {
+      display: block;
+      margin-bottom: 0.28rem;
+      color: #fffaf0;
+      font-size: 0.78rem;
+      line-height: 1.45;
+    }
+
+    .loop-step p {
+      margin: 0;
+      color: #bdb6a9;
+      font-size: 0.68rem;
+      line-height: 1.6;
+    }
+
+    .loop-note {
+      margin: 0.7rem 0 0;
+      color: #d9d0c2;
+      font-size: 0.7rem;
+      text-align: center;
+    }
+
+    .loop-note strong {
+      color: #ecc66c;
+    }
+
+    .stat-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 0.65rem;
+    }
+
+    .stat {
+      padding: 1rem;
+      border: 1px solid var(--line-dark);
+      background: #22221f;
+    }
+
+    .stat__label {
+      display: block;
+      min-height: 2.7em;
+      color: #bdb6a9;
+      font-size: 0.68rem;
+      line-height: 1.35;
+    }
+
+    .stat__value {
+      display: flex;
+      align-items: baseline;
+      gap: 0.38rem;
+      margin-top: 0.55rem;
+      color: #fffaf0;
+      font-family: var(--mono);
+      font-size: clamp(1.35rem, 3vw, 1.95rem);
+      font-weight: 700;
+      line-height: 1.2;
+    }
+
+    .stat__value small {
+      color: #8f897e;
+      font-size: 0.55em;
+      font-weight: 500;
+    }
+
+    .stat__delta {
+      display: inline-block;
+      margin-top: 0.35rem;
+      color: #a9c8b4;
+      font-family: var(--mono);
+      font-size: 0.66rem;
+    }
+
+    .decision-map {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 0.55rem;
+    }
+
+    .decision {
+      position: relative;
+      padding: 0.8rem 0.7rem;
+      border: 1px solid var(--line-dark);
+      background: #22221f;
+      color: #d8d0c3;
+      font-size: 0.68rem;
+      line-height: 1.55;
+    }
+
+    .decision::after {
+      position: absolute;
+      top: 50%;
+      right: -0.42rem;
+      width: 0.28rem;
+      height: 0.28rem;
+      border-top: 1px solid #8e877a;
+      border-right: 1px solid #8e877a;
+      content: "";
+      transform: rotate(45deg);
+    }
+
+    .decision:last-child::after {
+      display: none;
+    }
+
+    .decision__no {
+      display: block;
+      margin-bottom: 0.5rem;
+      color: var(--accent-soft);
+      font-family: var(--mono);
+      font-size: 0.9rem;
+      font-weight: 700;
+    }
+
+    .decision strong {
+      display: block;
+      margin-bottom: 0.1rem;
+      color: #fffaf0;
+      font-size: 0.73rem;
+    }
+
+    .learning {
+      display: grid;
+      grid-template-columns: 0.9fr 0.4fr 1.35fr;
+      gap: 1rem;
+      align-items: center;
+      color: var(--ink);
+    }
+
+    .codebase-panel {
+      min-width: 0;
+      padding: 1rem;
+      border: 1px solid var(--line);
+      background: var(--paper);
+    }
+
+    .codebase-panel h4,
+    .learning-outcome h4 {
+      margin: 0 0 0.55rem;
+      font-size: 0.74rem;
+      line-height: 1.5;
+    }
+
+    .code-grid {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 0.23rem;
+      margin: 0.8rem 0;
+    }
+
+    .code-grid i {
+      display: block;
+      aspect-ratio: 1;
+      border: 1px solid #b7ad9d;
+      background: #e7dfd2;
+    }
+
+    .code-grid i.is-target {
+      border-color: var(--accent);
+      background: var(--accent);
+    }
+
+    .codebase-panel p,
+    .learning-outcome p,
+    .learning-contrast p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.66rem;
+      line-height: 1.6;
+    }
+
+    .learning-arrow {
+      display: grid;
+      gap: 0.45rem;
+      justify-items: center;
+      color: var(--accent);
+      text-align: center;
+    }
+
+    .learning-arrow span {
+      max-width: 8rem;
+      color: #d9d0c2;
+      font-size: 0.64rem;
+      font-weight: 700;
+      line-height: 1.45;
+    }
+
+    .learning-arrow b {
+      font-family: var(--mono);
+      font-size: 1.5rem;
+      font-weight: 400;
+    }
+
+    .learning-results {
+      display: grid;
+      gap: 0.65rem;
+    }
+
+    .learning-outcome {
+      padding: 0.8rem;
+      border: 1px solid var(--line);
+      background: var(--paper-light);
+    }
+
+    .prompt {
+      display: inline-block;
+      margin-top: 0.5rem;
+      padding: 0.22rem 0.38rem;
+      background: var(--ink);
+      color: var(--paper-light);
+      font-family: var(--mono);
+      font-size: 0.6rem;
+      line-height: 1.45;
+    }
+
+    .learning-contrast {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.65rem;
+      margin-top: 0.8rem;
+      padding-top: 0.8rem;
+      border-top: 1px solid var(--line);
+    }
+
+    .learning-contrast div {
+      padding-left: 0.65rem;
+      border-left: 3px solid var(--line);
+    }
+
+    .learning-contrast div:last-child {
+      border-left-color: var(--green);
+    }
+
+    .learning-contrast strong {
+      display: block;
+      margin-bottom: 0.18rem;
+      color: var(--paper-light);
+      font-size: 0.7rem;
+    }
+
+    .learning-contrast p {
+      color: #bdb6a9;
+    }
+
+    .endnote {
+      margin-top: 4rem;
+      padding-top: 1.3rem;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 0.82rem;
+    }
+
+    .site-footer {
+      border-top: 1px solid var(--ink);
+      background: var(--ink);
+      color: var(--paper);
+    }
+
+    .site-footer__inner {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 2rem;
+      width: min(100%, 82rem);
+      margin: 0 auto;
+      padding: 2rem clamp(1.25rem, 5vw, 4.5rem);
+    }
+
+    .site-footer p {
+      max-width: 40rem;
+      margin: 0;
+      color: #bdb6a9;
+      font-size: 0.76rem;
+      line-height: 1.7;
+    }
+
+    .site-footer a {
+      color: var(--paper-light);
+    }
+
+    .footer-mark {
+      flex: 0 0 auto;
+      color: var(--accent);
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      letter-spacing: 0.08em;
+      white-space: nowrap;
+    }
+
+    @media (max-width: 980px) {
+      .source-layout,
+      .article-layout {
+        grid-template-columns: minmax(0, var(--measure));
+      }
+
+      .source-rail,
+      .toc {
+        position: static;
+        display: none;
+      }
+
+      .workflow {
+        grid-template-columns: 1fr 1fr;
+      }
+
+      .flow-stage:nth-child(2) {
+        border-right: 0;
+      }
+
+      .flow-stage:nth-child(-n + 2) {
+        border-bottom: 1px solid var(--line-dark);
+      }
+
+      .decision-map {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .decision::after {
+        display: none;
+      }
+    }
+
+    @media (max-width: 720px) {
+      body {
+        font-size: 17px;
+      }
+
+      .site-header {
+        min-height: 3.9rem;
+      }
+
+      .header-link {
+        display: none;
+      }
+
+      .meta-grid {
+        grid-template-columns: 1fr 1fr;
+      }
+
+      h1 {
+        max-width: none;
+        font-size: clamp(2.4rem, 10.5vw, 2.7rem);
+        letter-spacing: -0.055em;
+      }
+
+      .title-product,
+      .title-cn {
+        display: block;
+      }
+
+      .meta-grid > div:first-child {
+        grid-column: 1 / -1;
+      }
+
+      .article-layout {
+        padding-top: 2.5rem;
+      }
+
+      .language-divider {
+        display: block;
+        padding-top: 1.6rem;
+        padding-bottom: 1.6rem;
+      }
+
+      .language-divider p {
+        margin-top: 0.45rem;
+        text-align: left;
+      }
+
+      .workflow,
+      .stat-grid,
+      .eval-loop {
+        grid-template-columns: 1fr;
+      }
+
+      .flow-stage {
+        border-right: 0;
+        border-bottom: 1px solid var(--line-dark);
+      }
+
+      .flow-stage:last-child {
+        border-bottom: 0;
+      }
+
+      .layer {
+        grid-template-columns: 1.4rem 1fr;
+        gap: 0.55rem;
+        width: 100% !important;
+      }
+
+      .layer__type {
+        display: none;
+      }
+
+      .rollback {
+        width: 100%;
+      }
+
+      .decision-map {
+        grid-template-columns: 1fr;
+      }
+
+      .learning {
+        grid-template-columns: 1fr;
+      }
+
+      .learning-arrow {
+        grid-template-columns: 1fr auto 1fr;
+        align-items: center;
+      }
+
+      .learning-arrow b {
+        transform: rotate(90deg);
+      }
+
+      .learning-contrast {
+        grid-template-columns: 1fr;
+      }
+
+      .table-wrap {
+        border: 0;
+        overflow: visible;
+        background: transparent;
+      }
+
+      table,
+      tbody,
+      tr,
+      td {
+        display: block;
+        width: 100%;
+      }
+
+      thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+      }
+
+      tr {
+        margin-bottom: 0.8rem;
+        border: 1px solid var(--ink);
+        background: var(--paper-light);
+      }
+
+      td {
+        display: grid;
+        grid-template-columns: 5.2rem 1fr;
+        gap: 0.6rem;
+        padding: 0.75rem;
+        border-bottom: 1px solid var(--line);
+      }
+
+      td::before {
+        color: var(--muted);
+        font-family: var(--mono);
+        font-size: 0.64rem;
+        font-weight: 700;
+      }
+
+      td:nth-child(1)::before {
+        content: "风险";
+      }
+
+      td:nth-child(2)::before {
+        content: "示例";
+      }
+
+      td:nth-child(3)::before {
+        content: "人工批准";
+      }
+
+      .table-wrap[lang="en"] td:nth-child(1)::before {
+        content: "Risk";
+      }
+
+      .table-wrap[lang="en"] td:nth-child(2)::before {
+        content: "Examples";
+      }
+
+      .table-wrap[lang="en"] td:nth-child(3)::before {
+        content: "Human approvals";
+      }
+
+      td:last-child {
+        border-bottom: 0;
+      }
+
+      .site-footer__inner {
+        display: block;
+      }
+
+      .footer-mark {
+        margin-top: 1.2rem;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html {
+        scroll-behavior: auto;
+      }
+
+      *,
+      *::before,
+      *::after {
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+      }
+    }
+
+    @media print {
+      @page {
+        margin: 18mm;
+      }
+
+      body {
+        background: #fff;
+        color: #000;
+        font-size: 11pt;
+      }
+
+      .progress,
+      .site-header,
+      .toc,
+      .site-footer {
+        display: none !important;
+      }
+
+      .article-header,
+      .article-layout {
+        width: 100%;
+        padding-right: 0;
+        padding-left: 0;
+      }
+
+      .article-layout {
+        display: block;
+      }
+
+      h2,
+      h3,
+      figure,
+      tr,
+      li {
+        break-inside: avoid;
+      }
+
+      .figure {
+        color: #000;
+        background: #fff;
+        box-shadow: none;
+      }
+
+      .flow-card,
+      .loop-step,
+      .stat,
+      .decision {
+        color: #000;
+        background: #fff;
+      }
+
+      a {
+        color: #000;
+      }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#english-original">跳到正文</a>
+  <div class="progress" aria-hidden="true"><span class="progress__bar" id="progress-bar"></span></div>
+
+  <header class="site-header">
+    <a class="brand" href="#top">claude.dev <span>中英双语</span></a>
+    <span class="header-link">English + 中文全文</span>
+  </header>
+
+  <main id="top">
+    <header class="article-header">
+      <p class="eyebrow">工程 · Engineering · Bilingual edition</p>
+      <p class="english-title" lang="en">How the Claude Code team does code review</p>
+      <h1><span class="title-product">Claude Code</span> <span class="title-cn">团队如何做代码审查</span></h1>
+      <p class="dek">
+        当智能体以如此规模产出代码时，该如何审查？在 Claude Code 团队，当审查覆盖率和审查深度都达到较高水平后，我们开始优化一件事：在不提高回滚率或事故率的前提下，把人花在审查上的时间压到最低。
+      </p>
+
+      <dl class="meta-grid">
+        <div>
+          <dt>作者</dt>
+          <dd>Addy Osmani、Morgan Westlee Lunt、Qing Wang</dd>
+        </div>
+        <div>
+          <dt>发布日期</dt>
+          <dd>2026 年 10 月 15 日</dd>
+        </div>
+        <div>
+          <dt>阅读时间</dt>
+          <dd>约 14 分钟</dd>
+        </div>
+      </dl>
+
+      <p class="translation-note">
+        Anthropic 于 claude.dev 发布的《How the Claude Code team does code review》英文原文与中文译文均完整展示在本页。
+        英文原文位于前，中文译文位于后；技术产品名、命令和文件名在译文中保留原文，图表已按原文内容重绘为中文。
+      </p>
+
+      <nav class="language-nav" aria-label="语言版本跳转">
+        <a href="#english-original"><span>EN</span>English original</a>
+        <a href="#chinese-translation"><span>ZH</span>中文译文</a>
+        <span class="language-nav__note">两个版本均直接展示，无外部原文跳转。</span>
+      </nav>
+    </header>
+
+    <section class="source-layout" id="english-original" lang="en">
+      <aside class="source-rail">
+        <p class="source-rail__label">EN / Original text</p>
+        <p class="source-rail__note">The complete English article is reproduced directly on this page, followed by the full Chinese translation.</p>
+      </aside>
+
+      <article class="source-article">
+        <h2 class="source-title">How the Claude Code team does code review</h2>
+        <p class="source-dek">How do you review code at the volume agents produce it? On the Claude Code team, once we had high coverage and deep reviews, we started optimizing for the minimum amount of human review time that doesn't raise reverts or incidents.</p>
+        <p class="source-meta">
+          <span>Addy Osmani, Morgan Westlee Lunt, and Qing Wang</span>
+          <span>Published Oct 15, 2026</span>
+          <span>14 min read</span>
+        </p>
+
+        <p>We've said before that Claude writes about 90 percent of Claude Code's own code. So how do we review code at the volume we produce it? Does anyone read code anymore? And if something breaks, who catches it?</p>
+
+        <p>This post covers the code review flow on the Claude Code team and how it has evolved. From June to September, merged pull requests to Claude Code's codebase more than doubled while the share that had to be reverted fell by more than 40 percent.</p>
+
+        <p>We didn't remove review. But we did move most of the reading to machines, optimized for human time and attention, and invested heavily in making it fast and easy to undo mistakes.</p>
+
+        <h2 id="en-purpose">Rethinking the purpose of code review</h2>
+
+        <p>When agents write code, the number of changes goes up, fast. In Anthropic's monorepo, changes landing per day went from about <a href="https://www.anthropic.com/engineering/redesigning-source-control" target="_blank" rel="noopener">2,500 in May to more than 30,000 in September</a> this year.</p>
+
+        <p>Claude Code lives in its own repository, separate from the monorepo, but it's seeing a lot of pressure too. When you are shipping this fast, manual, line-by-line code review is incredibly difficult if not impossible.</p>
+
+        <p>Code review does two jobs:</p>
+        <ol>
+          <li>Find and fix issues before they ship</li>
+          <li>Build shared context and codebase understanding across the team</li>
+        </ol>
+
+        <p>This article mainly focuses on finding and fixing issues, but we will come back to the second job near the end.</p>
+
+        <p>We think “did a human read the code?” is an imprecise proxy for “what could go wrong with this change, and which check—automated or human—is the right one to catch it?”</p>
+
+        <p>Asking that question also changed <em>when</em> review happens. Before, review was a gate at the end of the road: write the code, open a PR, wait for your colleague.</p>
+
+        <p>Now, review runs continuously, more like spellcheck while you write. Most changes have been reviewed and fixed by Claude at least once before a human is asked to look. This catches most routine mistakes, and saves team attention for higher-level questions and scrutiny.</p>
+
+        <h2 id="en-scarce-resource">The scarce resource: human time and attention</h2>
+
+        <p>We want to preserve human time and attention for issues only humans can solve and make sure automated checks catch the rest. At our current rate of change, there is still an incredible amount of work for humans to do, and our team encounters new and novel challenges almost daily.</p>
+
+        <p>Human time covers both sides of review's cost: the time people spend reviewing, and the time they spend fixing what bad code breaks. Cutting the first doesn't help if the time just shows up in the second.</p>
+
+        <p>So the goal is that most pull requests in the Claude Code repos (the CLI, the desktop and web apps, and the mobile apps) merge with at most one human in the loop, who can be the author, with no increase in reverts or incidents. To measure human time, we track human approvals per PR (median and 95th percentile), human comments, and how long a PR waits on a person. Revert and incident rates are the guardrail: if they rise, we haven't saved human time, we've only moved it.</p>
+
+        <h2 id="en-lifecycle">The life of a change</h2>
+
+        <p>A typical change, from an engineer's laptop (or a Claude session in Slack), goes through multiple layers of code review.</p>
+
+        <figure class="source-figure">
+          <p><strong>Figure A.</strong> A typical Claude Code change, from the author's machine to users. A pull request's checks, top to bottom: before the pull request, the work is verified. On every pull request: required CI, Claude code review and security review, all automated, then a risk-based approval where a person decides. Then the merge queue, and after the merge a feature flag used internally first, a gradual release, and a last step to watch, fix forward or roll back.</p>
+          <p><strong>Caption.</strong> Most of the path is automated; a person's attention goes where the risk is.</p>
+        </figure>
+
+        <h2 id="en-layers">Layer by layer</h2>
+
+        <figure class="source-figure">
+          <p><strong>Figure B.</strong> Six layers stacked from top to bottom: verification, required CI, AI review, security review, human approval, and merge queue plus flags. Each has holes in different places. Problems falling through a hole are caught by a later layer; one passes through a hole in every layer and lands in fast rollback at the bottom.</p>
+          <p><strong>Caption.</strong> Each layer catches some problems and misses others. Few get through all of them, and rollback handles the rest.</p>
+        </figure>
+
+        <h3 id="en-verification">1. The work is verified before anyone else looks</h3>
+
+        <p>Most review now happens before a PR exists. We give Claude something it can run—like tests, a build or a screenshot to compare against the design—and ask it to show the output instead of saying it's done. Then a subagent reviews the diff with fresh context. Both habits come from our <a href="https://code.claude.com/docs/en/best-practices" target="_blank" rel="noopener">best-practices guide</a>.</p>
+
+        <p>Before opening a PR, many of us also run a few internal skills: one hunts for bugs, one simplifies the diff, and one checks the behavior end to end. UI changes also get checked against our design guidelines.</p>
+
+        <p>Boris Cherny, who created Claude Code, has called giving Claude a way to verify its work <a href="https://x.com/bcherny/status/2007179861115511237" target="_blank" rel="noopener">probably the most important thing</a> for getting good results. He estimates it makes the final result two to three times better, and writes, “Verification looks different for each domain. It might be as simple as running a bash command, or running a test suite, or testing the app in a browser or phone simulator.”</p>
+
+        <p><strong>When the automated reviewer keeps flagging the same thing, we fix it at the source:</strong> in the skill, with a lint rule, or with updates to instructional files such as:</p>
+
+        <ul>
+          <li><code>CLAUDE.md</code> tells Claude what the project is: the stack, the conventions, the goals and the non-goals. Every review loads it, so in a large codebase we keep it short and point to other docs from there. The reviewer also flags code that breaks a convention in it, and changes that make a line in it out of date.</li>
+          <li><code>REVIEW.md</code>, written by code owners, tells the reviewer what matters in their part of the code. We check separately whether the reviewer actually follows it. The good ones are short. They say what failure looks like in that repo (for docs it's “it lies,” for config it's “it misroutes”), cap the nits, list paths to skip, and ask for a file and line as evidence instead of a guess from a name. They also ask for a summary that starts with a count and says plainly when there's nothing to fix.</li>
+        </ul>
+
+        <h3 id="en-ai-review">2. AI review on every pull request</h3>
+
+        <p>Every pull request gets a Claude review before a person looks. It reads the diff against the whole repo and the PR's stated intent, and asks: does the change solve its problem, fit the system, or break something else?</p>
+
+        <p>On a bug fix, it looks for the root cause. The public version, <a href="https://code.claude.com/docs/en/code-review" target="_blank" rel="noopener">Code Review for Claude Code</a>, is now generally available on Team and Enterprise plans, and <code>/code-review</code> runs a lighter version locally.</p>
+
+        <p>When we <a href="https://claude.com/resources/articles/code-review" target="_blank" rel="noopener">launched the research preview</a>, the share of internal PRs getting substantive review comments went from 16% to 54%. Most PRs over 1,000 lines get findings, and most small ones come back clean. Admins set each repo to Quick, Standard, or Deep. Deep is worth it where one missed bug costs more than the extra review time.</p>
+
+        <p><strong>Findings get verified by other agents before humans review them.</strong> Several agents look for bugs at the same time. Then a separate group votes on each finding, and it only gets posted if enough of them agree it's real. Findings that are only about style, diagnostics, or cleanup get dropped. We A/B tested those filters on our own PRs before keeping them. What's left shows up as inline comments sorted by severity. Each is tagged Important, Nit, or Pre-existing, so a bug the PR didn't introduce doesn't look like the author's fault.</p>
+
+        <p><strong>Every finding has to be answered.</strong> You either fix it or resolve the thread with a reason. Often an agent picks up the fix overnight, so the author comes back to a PR that's already been through another round.</p>
+
+        <h3 id="en-security">3. Security review that can block</h3>
+
+        <p>Security gets its own automated review too. A PR can't merge while any finding from the bug review or the security review is still open. You either fix it or close the thread with a short reason, which is how you clear a false positive.</p>
+
+        <p>If a later commit fixes the issue, the finding clears on its own. You can set up the same thing with the open-source security review GitHub Action or the <code>/security-review</code> command. Setup is covered in <a href="https://support.claude.com/en/articles/11932705-automated-security-reviews-in-claude-code" target="_blank" rel="noopener">automated security reviews in Claude Code</a>.</p>
+
+        <h3 id="en-checks">4. Automated checks that block</h3>
+
+        <p>The usual: lint, type checks, tests on every platform, and a build. (We wrote about scaling CI for this volume <a href="https://claude.com/resources/articles/agentic-coding-is-straining-ci-heres-how-we-scaled-test-impact-analysis-at-anthropic" target="_blank" rel="noopener">here</a>.) A typical CLI pull request may run dozens of checks before anyone looks at it. The PR template asks how the change was tested and how to undo it. Claude can fill that in, but the person who asked for the change signs off on it.</p>
+
+        <h3 id="en-approval">5. Human approval, scaled by risk</h3>
+
+        <p>A docs fix and an auto-updater change carry different risk, so they get different review.</p>
+
+        <div class="table-wrap" lang="en">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Risk</th>
+                <th scope="col">Examples</th>
+                <th scope="col">Human approvals</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><span class="risk risk--low">Low</span></td>
+                <td>Docs, copy, internal-only features, additive changes behind a flag</td>
+                <td>None required once automated review and security checks are green</td>
+              </tr>
+              <tr>
+                <td><span class="risk risk--mid">Medium</span></td>
+                <td>Ordinary product changes, and changes to sensitive areas such as caching, the auto-updater, or system prompts</td>
+                <td>One person</td>
+              </tr>
+              <tr>
+                <td><span class="risk risk--high">High</span></td>
+                <td>The highest-risk code, plus a small set of paths that always need two people</td>
+                <td>Two people</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p><strong>The change sets the tier, not the author.</strong> A classifier reads the change and picks its risk tier. A second classifier asks whether this particular change needs another person even when its tier says it doesn't. Some paths always need a person, anything owners have listed as sensitive and any CI workflow file.</p>
+
+        <p><strong>Only trusted authors get the lighter paths.</strong> Only authors on the repo's trusted list get the lighter paths, mostly the team that owns it. Everyone else needs a second person to approve. An agent's approval never counts as a person's, either. Automated review can clear a low-risk change, but it can't fill a slot that calls for a human.</p>
+
+        <p><strong>Whoever prompted the change is on the hook for it.</strong> On an agent-written PR, the person directing the agent counts as one of the required reviewers, the same as if they'd typed the code themselves.</p>
+
+        <p><strong>An approval covers one specific commit.</strong> If new commits land that the system can't vouch for, like an agent's push or a merge someone resolved by hand, the approval has to be given again.</p>
+
+        <h3 id="en-merge">6. Merge queue, flags and a gradual release</h3>
+
+        <p>The merge queue re-runs every check against main with the change applied, so two PRs that pass separately can't combine into a broken main. New behavior usually ships behind a flag to Anthropic employees first, and our heavy use often surfaces regressions before users do. Public releases go to the <code>latest</code> channel first. The <code>stable</code> channel trails it.</p>
+
+        <h3 id="en-rollback">7. Fast detection, fast rollback</h3>
+
+        <p>Some mistakes will still get through, so the last layer is about catching them fast. Flags turn off without a deploy. Claude Code has a weekly on-call rotation, and incident reviews ask which layer should have caught the issue.</p>
+
+        <p>Noticing a bad merge still depends on the author and on-call as well as the revert and incident dashboards. We don't yet have circuit breakers that tighten approval when those numbers move; engineers here want them before more code moves to zero-human merges.</p>
+
+        <p>One colleague said slowing down does lower your error rate, but mostly because you're doing less of everything. We'd rather get faster at noticing and fixing problems.</p>
+
+        <h2 id="en-better-reviewer">How we make the reviewer better</h2>
+
+        <p>Our code review process is constantly improving in a loop.</p>
+
+        <p><strong>Any incidents are now an eval.</strong> The team collected past PRs that caused incidents, with their fix-forwards and reverts, and had engineers who know that code confirm each bug and where it lived. The reviewer runs against that set daily.</p>
+
+        <figure class="source-figure">
+          <p><strong>Figure C.</strong> An incident or revert becomes an expert-checked case and is added to the eval set. A change to the reviewer goes into the daily eval run, scored against every case; the change is kept if the score went up and dropped if not, and the loop starts again with the next change.</p>
+          <p><strong>Caption.</strong> The eval grows with every incident, and every change to the reviewer is scored against all of it.</p>
+        </figure>
+
+        <p><strong>We measure noise by watching what people do with the comments.</strong> It's easy to catch more bugs if you don't mind flagging a lot of non-bugs, so we need a check on that. We sort every comment the reviewer leaves by how the person on the PR responded: they fixed it, said it was wrong, said the behavior was intentional, or decided it didn't matter. We also run the reviewer on PRs we know are clean and count how often it reports something that would have led someone to make a harmful change. Our priority, written down, is catching real bugs first and cutting review rounds second.</p>
+
+        <p>Noise costs more when the author is an agent. A person can wave off a nit in seconds. An agent fixes it, which means another commit and another round of review.</p>
+
+        <p><strong>Review has to converge.</strong> An agent author and an agent reviewer can keep each other busy indefinitely. One CLI PR went through more than fifty rounds of review and fixes overnight before its author stopped it.</p>
+
+        <p>When we ran git blame on what the reviewer kept flagging, about 59% of it was code that had been there since the reviewer's first pass. The reviewer was rarely finding new bugs, it was finding a few more old ones each round.</p>
+
+        <p>We made it worse ourselves. We'd gotten used to running several rounds by default, since each pass catches something new. This can be worthwhile on a risky change, but not on every PR. The team now tracks rounds-to-pass alongside recall, and changed re-review:</p>
+
+        <ul>
+          <li><strong>A round cap.</strong> After three rounds, the reviewer asks the author to step back and reconsider the approach.</li>
+          <li><strong>Diff-only re-review</strong> after the first few passes.</li>
+          <li><strong>Flag the class of bug,</strong> so the author fixes every instance, not one line.</li>
+          <li><strong>No repeats</strong> of findings already posted.</li>
+        </ul>
+
+        <p>Review agents also run nightly over existing code, helping us catch old bugs before they show up somewhere else.</p>
+
+        <figure class="source-figure">
+          <p><strong>Figure D.</strong> Before and after the convergence work: pull requests passing after one review and fix round rose from 65% to 78%; pull requests needing five or more rounds fell from 8.9% to 1.5%; mean reviews to pass fell from 2.08 to 1.32.</p>
+          <p><strong>Caption.</strong> Fewer review rounds per internal pull request after the convergence changes.</p>
+        </figure>
+
+        <h2 id="en-humans">Where humans stay in the loop</h2>
+
+        <p>Pulling a senior engineer out of deep work to catch a routine mistake costs far more than an automated review. At Anthropic, our jobs have moved from reading every diff to the decisions machines are bad at:</p>
+
+        <ul>
+          <li><strong>Should we build this at all?</strong> Direction, taste and scope. One team that declared its review bottleneck solved still kept human review for changes from outside the team, so someone asks “should we even do this?”</li>
+          <li><strong>Risky code</strong> such as billing, the auto-updater and CI workflows.</li>
+          <li><strong>Architecture</strong> that sets a pattern others will copy.</li>
+          <li><strong>Reading the evidence.</strong> Test output, the command that ran and what it returned, a screenshot, the reviewer's findings. If you can't say what the checks would miss, ask for a real review rather than a quick approval.</li>
+          <li><strong>Owning the outcome.</strong> A person is accountable for every change that ships, whoever typed it.</li>
+        </ul>
+
+        <figure class="source-figure">
+          <p><strong>Figure E.</strong> Automated checks run throughout, with five points where a person decides: should we build it, risky code, architecture, reading the evidence, and owning the outcome.</p>
+          <p><strong>Caption.</strong> People moved from reading every diff to the decisions machines are bad at.</p>
+        </figure>
+
+        <h2 id="en-context">Sharing context across the team</h2>
+
+        <p>Code review's second job has always been to spread codebase understanding. Reading a teammate's diff is how you learn what changed and how the pieces fit. If machines do most of the reading, how does anyone learn the code?</p>
+
+        <p>We don't have a formal process for this. Nobody on the team keeps a complete mental model of Claude Code in their head, and we don't think anyone needs to. When someone wants to understand a part of the codebase, they ask Claude to write an explainer for exactly that slice. It takes minutes and reflects the code as it is today.</p>
+
+        <figure class="source-figure">
+          <p><strong>Figure F.</strong> Diagram titled “If machines do most of the reading, how does anyone learn the code?” On the left, a grid stands for the codebase, with a few squares highlighted as managed settings, the part you want to understand; nobody keeps a complete mental model of it in their head. An arrow labeled “Ask Claude about exactly that slice,” with the example question “How does Claude Code retrieve managed settings?”, leads to two outcomes: Claude writes an explainer, which takes minutes and reflects the code as it is today; and, for some, Claude builds a small artifact that visualizes that part of the code and teaches it the way that person likes to learn. Along the bottom: reading trivial diffs line by line, a one-line copy change teaches you almost nothing; an explainer for the module you are about to change teaches you a lot.</p>
+        </figure>
+
+        <p>Some of us go a step further and have Claude build a small artifact that visualizes that part of the code and teaches it the way that person likes to learn.</p>
+
+        <p>If the goal is to spend human attention well, this beats reading trivial diffs line by line. A one-line copy change teaches you almost nothing. An explainer for the module you're about to change teaches you a lot. Our culture of defaulting to working on open Slack channels helps too, since you see what others are building while they build it.</p>
+
+        <h2 id="en-ownership">“You land it, you own it”</h2>
+
+        <p>If you land a small or medium change and something still goes wrong, it's a team norm that you usually fix it. A few things keep this from going badly:</p>
+
+        <ul>
+          <li><strong>Changes are small,</strong> so they're easy to review, debug and revert.</li>
+          <li><strong>Everything is reversible.</strong> Flags, reverts and staged releases undo most mistakes in minutes.</li>
+          <li><strong>Blast radius sets the bar.</strong> Expensive code gets more people and more checks.</li>
+          <li><strong>Regressions surface fast</strong> through telemetry and internal use.</li>
+          <li><strong>It isn't blame.</strong> Owning a fix means you have the most context; incident reviews look at the system.</li>
+        </ul>
+
+        <p>Ownership is also shared. Much of the team works in <a href="https://claude.com/product/tag" target="_blank" rel="noopener">open channels</a> where anyone can see what others are building, pick up a thread, or point a Claude at a gap, and feedback comes from people who don't own the code too. That openness is a big part of how quality stays high without a gate on every line.</p>
+
+        <h2 id="en-direction">When we change direction</h2>
+
+        <p>Agents make it cheap to start things, so some work shouldn't land. Usually someone in the channel asks why, points at an earlier decision, or suggests a simpler route, and the author closes or reshapes the PR.</p>
+
+        <p>Since the code was fast to write, closing the PR doesn't feel like a loss. The trick is to raise a different direction in the thread early, not as a blocking comment on a finished PR.</p>
+
+        <h2 id="en-adopt">How you can adopt this process</h2>
+
+        <p>Most of the pieces to do this with your team exist today.</p>
+
+        <h3>Before the pull request</h3>
+        <ul>
+          <li>Give your agent checks it can run, listed in a short <code>CLAUDE.md</code>, plus hooks that run formatters and linters.</li>
+          <li>Run <code>/code-review</code> and <code>/security-review</code> locally, or a fresh-context subagent review.</li>
+          <li>Add a <code>REVIEW.md</code>, and move repeated review comments into it.</li>
+        </ul>
+
+        <h3>On every pull request</h3>
+        <ul>
+          <li>Require CI, and add “Testing”, “Risk” and “How to revert” to your PR template.</li>
+          <li>Add an AI reviewer (Code Review for Claude Code, or the Claude Code GitHub Action) on one repo, tune <code>REVIEW.md</code> for a few weeks, then widen.</li>
+          <li>Add automated security review, and require every review thread resolved before merge.</li>
+          <li>Match review effort to risk: a quick pass on routine changes, a deep one where a missed bug is expensive (Quick, Standard or Deep in Code Review).</li>
+          <li>Cap review rounds; after the first few, re-review only the new diff.</li>
+        </ul>
+
+        <h3>Approval</h3>
+        <ul>
+          <li>Write down risk tiers, set from the change rather than the author; start strict and loosen with evidence.</li>
+          <li>Keep the lighter approval paths for authors you trust.</li>
+          <li>Use CODEOWNERS and branch protection so auth, billing, CI and release workflows, and installers always need a person.</li>
+          <li>Never let a bot's approval replace a required human's; dismiss approvals on new commits.</li>
+        </ul>
+
+        <h3>Merge and after</h3>
+        <ul>
+          <li>Use a merge queue, feature flags, internal use first, staged releases and one-step rollback.</li>
+          <li>Turn incidents and reverts into an eval set, and rescore the reviewer whenever its prompts, tools or model change.</li>
+          <li>Measure human time, with revert and incident rates as the guardrail.</li>
+        </ul>
+
+        <h2 id="en-future">Where this is going</h2>
+
+        <p>Code Review's <a href="https://claude.com/resources/articles/code-review" target="_blank" rel="noopener">announcement</a> said approving a pull request is still a human call; the product posts findings, not approvals. Our own repos go further, letting owners decide which low-risk changes merge on automated checks alone, and that line keeps moving.</p>
+
+        <p>When a review misses something, we ask what the model didn't have in front of it and put the fix into a <code>CLAUDE.md</code>, a skill or a new check. The goal hasn't changed: less human time per change, and no more reverts than before.</p>
+
+        <p>If your team lets agents open pull requests, we'd like to hear which checks you've automated, which still need a person, and what you think we have wrong.</p>
+
+        <p><em>With thanks to Emma Webb, Michael Segner and Amie Rotherham for their reviews.</em></p>
+      </article>
+    </section>
+
+    <div class="language-divider" id="chinese-translation">
+      <span>ZH / 中文译文</span>
+      <p>以下是同一篇文章的完整中文翻译，与前文英文原文逐节对应。</p>
+    </div>
+
+    <div class="article-layout">
+      <aside class="toc" aria-label="文章目录">
+        <p class="toc__title">目录</p>
+        <ol>
+          <li><a href="#purpose">重新思考代码审查的目的</a></li>
+          <li><a href="#scarce-resource">稀缺资源：人的时间与注意力</a></li>
+          <li><a href="#lifecycle">一次变更的生命周期</a></li>
+          <li><a href="#layers">逐层把关</a></li>
+          <li><a href="#better-reviewer">如何让审查器变得更好</a></li>
+          <li><a href="#humans">人仍在哪些环节把关</a></li>
+          <li><a href="#context">跨团队共享上下文</a></li>
+          <li><a href="#ownership">“你合并，你负责”</a></li>
+          <li><a href="#direction">当我们改变方向时</a></li>
+          <li><a href="#adopt">如何采用这套流程</a></li>
+          <li><a href="#future">接下来走向何方</a></li>
+        </ol>
+      </aside>
+
+      <article class="article-body" id="article-start">
+        <p class="lead">
+          我们之前说过，Claude Code 自身约 90% 的代码由 Claude 编写。那么，面对这样的产出规模，我们如何审查代码？现在还有人逐行读代码吗？如果出了问题，又由谁来发现？
+        </p>
+
+        <p>
+          本文将介绍 Claude Code 团队的代码审查流程及其演变。今年 6 月到 9 月，Claude Code 代码库中合并的 PR 数量增长了一倍多，而需要回滚的变更占比下降了 40% 以上。
+        </p>
+
+        <p>
+          我们并没有取消审查。我们只是把大部分“阅读代码”的工作交给了机器，把人的时间与注意力用在最需要的地方，并投入大量精力，让错误能够被快速、轻松地撤销。
+        </p>
+
+        <h2 id="purpose"><span class="section-no">01 / 重新定义</span>重新思考代码审查的目的</h2>
+
+        <p>
+          当智能体开始写代码，变更数量会迅速上升。今年，Anthropic 单体仓库中每天落地的变更从 5 月的约 <a href="https://www.anthropic.com/engineering/redesigning-source-control" target="_blank" rel="noopener">2,500 个增加到 9 月的 30,000 多个</a>。
+        </p>
+
+        <p>
+          Claude Code 有独立于单体仓库的代码库，但也承受着同样的压力。以这样的速度交付，人工逐行审查即便并非完全不可能，也极其困难。
+        </p>
+
+        <p>代码审查承担两项工作：</p>
+
+        <ol>
+          <li>在发布前发现并修复问题。</li>
+          <li>在团队中建立共享上下文，并加深对代码库的理解。</li>
+        </ol>
+
+        <p>
+          本文主要讨论第一项，但会在结尾回到第二项。
+        </p>
+
+        <p>
+          我们认为，用“有没有人读过这段代码？”来判断审查是否充分，并不精确。更准确的问题是：“这次变更可能出什么问题？应当由自动检查还是人来发现？”
+        </p>
+
+        <p>
+          这个问题也改变了审查发生的<em>时机</em>。过去，审查是流程末端的关卡：写代码、开 PR、等同事来看。
+        </p>
+
+        <p>
+          现在，审查持续进行，更像是写作时同步运行的拼写检查。大多数变更在被要求人工查看之前，已经至少由 Claude 审查并修复过一轮。这样既能发现大多数常规错误，也能把团队的注意力留给更高层的问题和更严格的审视。
+        </p>
+
+        <h2 id="scarce-resource"><span class="section-no">02 / 资源分配</span>稀缺资源：人的时间与注意力</h2>
+
+        <p>
+          我们希望把人的时间与注意力留给只有人能解决的问题，并确保其余问题由自动检查兜住。以目前的变更速度，人要做的工作仍然多得多，团队几乎每天都会遇到新的挑战。
+        </p>
+
+        <p>
+          审查成本中的人的时间，包含两端：一端是人们花在审查上的时间，另一端是人们修复劣质代码所造成问题的时间。如果减少前者只是把时间转移到后者，那就没有意义。
+        </p>
+
+        <p>
+          因此，我们的目标是：Claude Code 各代码库（CLI、桌面端、Web 应用和移动应用）中的大多数 PR，在最多只有一名人员参与的情况下合并——这名人员可以是作者本人——同时不提高回滚率和事故率。为了衡量人的时间成本，我们跟踪每个 PR 的人工批准数（中位数和第 95 百分位数）、人工评论数，以及 PR 等待人员处理的时间。回滚率和事故率是护栏：一旦它们上升，就说明我们并没有节省人的时间，只是把时间挪到了别处。
+        </p>
+
+        <h2 id="lifecycle"><span class="section-no">03 / 流程</span>一次变更的生命周期</h2>
+
+        <p>
+          一次典型的变更，从工程师的笔记本电脑（或 Slack 中的 Claude 会话）出发，要经过多层代码审查。
+        </p>
+
+        <figure>
+          <div class="figure">
+            <div class="figure__head">
+              <strong>图 A · 一次变更的完整路径</strong>
+              <span>从作者到用户</span>
+            </div>
+            <div class="figure__body">
+              <div class="workflow">
+                <section class="flow-stage">
+                  <p class="stage-label">提交 PR 之前</p>
+                  <div class="flow-card">
+                    <strong>工作已完成验证</strong>
+                    <span>Claude 运行测试、构建与 lint；第二个智能体在全新上下文中审查 diff。</span>
+                  </div>
+                </section>
+
+                <section class="flow-stage">
+                  <p class="stage-label">每个 PR 都要经过</p>
+                  <div class="flow-card">
+                    <strong>必需的 CI</strong>
+                    <span>lint、类型检查、跨平台测试、构建与打包。红灯会阻止合并。</span>
+                  </div>
+                  <div class="flow-card">
+                    <strong>Claude 代码审查</strong>
+                    <span>多个智能体并行查找 bug；验证智能体逐项投票，留下的发现按严重程度排序。</span>
+                  </div>
+                  <div class="flow-card">
+                    <strong>安全审查</strong>
+                    <span>独立的一关。任一审查中尚未解决的问题都会阻止合并。</span>
+                  </div>
+                  <div class="flow-card flow-card--human">
+                    <strong>基于风险的批准</strong>
+                    <span>分类器决定层级：无人、一人或两人。某些路径始终需要人工。</span>
+                  </div>
+                </section>
+
+                <section class="flow-stage">
+                  <p class="stage-label">合并</p>
+                  <div class="flow-card">
+                    <strong>合并队列</strong>
+                    <span>在应用变更后的最新 main 上重新运行所有检查。</span>
+                  </div>
+                </section>
+
+                <section class="flow-stage">
+                  <p class="stage-label">合并之后</p>
+                  <div class="flow-card">
+                    <strong>先置于功能开关之后，内部先用</strong>
+                    <span>Anthropic 员工先于所有用户使用。</span>
+                  </div>
+                  <div class="flow-card">
+                    <strong>分阶段发布</strong>
+                    <span><code>latest</code> 渠道先发，<code>stable</code> 渠道随后跟进。</span>
+                  </div>
+                  <div class="flow-card flow-card--recovery">
+                    <strong>观察、向前修复或回滚</strong>
+                    <span>作者和 on-call 持续观察；出问题可快速关闭开关，坏构建会被回滚。</span>
+                  </div>
+                </section>
+              </div>
+
+              <div class="automation-legend" aria-label="图例">
+                <span class="is-auto"><i></i>自动执行</span>
+                <span class="is-human"><i></i>人工决定，按风险分级</span>
+                <span class="is-recovery"><i></i>恢复措施</span>
+              </div>
+            </div>
+          </div>
+          <figcaption><strong>图 A</strong>　大部分路径都已自动化；人的注意力投向风险所在。</figcaption>
+        </figure>
+
+        <h2 id="layers"><span class="section-no">04 / 防线</span>逐层把关</h2>
+
+        <figure>
+          <div class="figure">
+            <div class="figure__head">
+              <strong>图 B · 六层检查与回滚</strong>
+              <span>层层过滤</span>
+            </div>
+            <div class="figure__body">
+              <div class="layer-stack">
+                <div class="layer">
+                  <span class="layer__no">01</span>
+                  <span class="layer__name">提交前验证</span>
+                  <span class="layer__type">自动</span>
+                </div>
+                <div class="layer">
+                  <span class="layer__no">02</span>
+                  <span class="layer__name">必需的 CI</span>
+                  <span class="layer__type">自动</span>
+                </div>
+                <div class="layer">
+                  <span class="layer__no">03</span>
+                  <span class="layer__name">AI 代码审查</span>
+                  <span class="layer__type">自动 + 验证</span>
+                </div>
+                <div class="layer">
+                  <span class="layer__no">04</span>
+                  <span class="layer__name">安全审查</span>
+                  <span class="layer__type">自动</span>
+                </div>
+                <div class="layer">
+                  <span class="layer__no">05</span>
+                  <span class="layer__name">人工批准</span>
+                  <span class="layer__type">按风险分级</span>
+                </div>
+                <div class="layer">
+                  <span class="layer__no">06</span>
+                  <span class="layer__name">合并队列 + 功能开关</span>
+                  <span class="layer__type">自动 + 分批</span>
+                </div>
+                <div class="rollback">快速回滚 <span>最后一道防线</span></div>
+              </div>
+            </div>
+          </div>
+          <figcaption>
+            <strong>图 B</strong>　每一层都会发现一些问题，也会漏掉另一些。很少有错误能穿过所有层，剩下的由回滚处理。
+          </figcaption>
+        </figure>
+
+        <h3 id="verification"><span class="step-no">1</span>在任何人查看之前，先验证工作成果</h3>
+
+        <p>
+          如今，大部分审查发生在 PR 创建之前。我们给 Claude 一些可运行的验证手段——例如测试、构建，或与设计稿对比的截图——并要求它展示输出，而不是只说“完成了”。随后，一个子智能体会在全新的上下文中审查 diff。这两个习惯都来自我们的<a href="https://code.claude.com/docs/en/best-practices" target="_blank" rel="noopener">最佳实践指南</a>。
+        </p>
+
+        <p>
+          在开 PR 之前，我们中的许多人还会运行几个内部技能：一个专门找 bug，一个简化 diff，一个做端到端行为检查。UI 变更还会对照设计规范检查。
+        </p>
+
+        <p>
+          Claude Code 的创造者 Boris Cherny 曾说，给 Claude 一种验证自身工作的方法，<a href="https://x.com/bcherny/status/2007179861115511237" target="_blank" rel="noopener">可能是获得好结果最重要的事</a>。他估计，这能让最终结果好上两到三倍。他还写道：“验证方式因领域而异。它可能只是运行一条 bash 命令、跑一套测试，或在浏览器或手机模拟器中测试应用。”
+        </p>
+
+        <p>
+          <strong>当自动审查器反复指出同一类问题时，我们会从源头修复：</strong>修改技能、增加 lint 规则，或更新以下说明文件：
+        </p>
+
+        <ul>
+          <li>
+            <code>CLAUDE.md</code> 告诉 Claude 项目是什么：技术栈、约定、目标和非目标。每次审查都会加载它，因此在大型代码库中，我们会让它保持简短，并从那里指向其他文档。审查器还会标出违反其中约定的代码，以及会使其中某行内容过时的变更。
+          </li>
+          <li>
+            <code>REVIEW.md</code> 由代码负责人编写，告诉审查器他们负责的代码区域中哪些事情重要。我们会单独检查审查器是否真的遵循它。好的 <code>REVIEW.md</code> 都很短。它会说明在该仓库中“失败”意味着什么（对文档来说是“说了谎”，对配置来说是“路由错了”），限制吹毛求疵的范围，列出应跳过的路径，并要求提供文件和行号作为证据，而不是仅凭名称猜测。它还会要求审查摘要先给出问题数量，并在没有需要修复的内容时直接说明。
+          </li>
+        </ul>
+
+        <h3 id="ai-review"><span class="step-no">2</span>每个 PR 都进行 AI 审查</h3>
+
+        <p>
+          每个人工查看之前，每个 PR 都会先经过 Claude 审查。它会结合整个仓库和 PR 声明的意图来阅读 diff，并追问：这次变更是否解决了它要解决的问题？是否契合系统？会不会破坏其他东西？
+        </p>
+
+        <p>
+          对于 bug 修复，它会追查根因。公开版本 <a href="https://code.claude.com/docs/en/code-review" target="_blank" rel="noopener">Code Review for Claude Code</a> 现已在 Team 和 Enterprise 计划中正式可用，<code>/code-review</code> 则可在本地运行一个更轻量的版本。
+        </p>
+
+        <p>
+          我们<a href="https://claude.com/resources/articles/code-review" target="_blank" rel="noopener">推出研究预览版</a>时，内部获得实质性审查评论的 PR 占比从 16% 升到了 54%。超过 1,000 行的 PR 大多会被发现问题，而大多数小型 PR 会干净地通过。管理员可以为每个仓库设置 Quick（快速）、Standard（标准）或 Deep（深度）模式。如果漏掉一个 bug 的代价高于多花一些审查时间，Deep 模式就值得启用。
+        </p>
+
+        <p>
+          <strong>在人工查看之前，发现的问题会先由其他智能体验证。</strong>多个智能体同时查找 bug，随后另一组智能体对每项发现投票；只有足够多的智能体认为问题真实存在，它才会被发布。仅涉及风格、诊断或清理的发现会被丢弃。在保留这些过滤规则之前，我们先在自己的 PR 上做了 A/B 测试。剩下的问题会以行内评论的形式按严重程度排序显示。每条评论都标记为“重要”“小问题”或“既有问题”，这样 PR 本身没有引入的 bug 就不会看起来像是作者的责任。
+        </p>
+
+        <p>
+          <strong>每项发现都必须得到回应。</strong>你可以修复它，也可以给出理由并解决该讨论串。通常会有智能体在夜间接手修复，因此作者回来时会看到一个已经又经过一轮处理的 PR。
+        </p>
+
+        <h3 id="security"><span class="step-no">3</span>可阻止合并的安全审查</h3>
+
+        <p>
+          安全审查也有自己的自动化流程。只要 bug 审查或安全审查中还有任何未解决的发现，PR 就不能合并。你要么修复问题，要么用简短理由关闭讨论串——这也是清除误报的方式。
+        </p>
+
+        <p>
+          如果后续提交修复了该问题，发现会自动清除。你也可以通过开源的安全审查 GitHub Action 或 <code>/security-review</code> 命令设置同样的流程。具体设置参见<a href="https://support.claude.com/en/articles/11932705-automated-security-reviews-in-claude-code" target="_blank" rel="noopener"> Claude Code 中的自动化安全审查</a>。
+        </p>
+
+        <h3 id="checks"><span class="step-no">4</span>会阻断合并的自动检查</h3>
+
+        <p>
+          常规项目包括：lint、类型检查、每个平台上的测试和构建。（我们<a href="https://claude.com/resources/articles/agentic-coding-is-straining-ci-heres-how-we-scaled-test-impact-analysis-at-anthropic" target="_blank" rel="noopener">在这里</a>写过如何为这种规模的变更扩展 CI。）一个典型的 CLI PR 在任何人查看之前，可能会运行几十项检查。PR 模板会询问变更如何测试、如何撤销。Claude 可以填写这些内容，但提出变更需求的人要最终确认。
+        </p>
+
+        <h3 id="approval"><span class="step-no">5</span>按风险分级的人工批准</h3>
+
+        <p>
+          文档修复与自动更新器变更的风险不同，因此审查方式也不同。
+        </p>
+
+        <div class="table-wrap" lang="zh-CN">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">风险</th>
+                <th scope="col">示例</th>
+                <th scope="col">人工批准</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><span class="risk risk--low">低</span></td>
+                <td>文档、文案、仅内部使用的功能、功能开关后的增量变更</td>
+                <td>自动审查与安全检查全部通过后，无需人工批准</td>
+              </tr>
+              <tr>
+                <td><span class="risk risk--mid">中</span></td>
+                <td>普通产品变更，以及缓存、自动更新器、系统提示词等敏感区域的变更</td>
+                <td>一人</td>
+              </tr>
+              <tr>
+                <td><span class="risk risk--high">高</span></td>
+                <td>风险最高的代码，以及一小部分始终需要两人批准的路径</td>
+                <td>两人</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p>
+          <strong>决定层级的是变更本身，而不是作者。</strong>一个分类器会读取变更并确定其风险层级。第二个分类器会判断：即使该层级本身不要求额外人员，这次特定变更是否仍需要再加一人。有些路径始终需要人工，包括负责人列为敏感的所有内容，以及任何 CI 工作流文件。
+        </p>
+
+        <p>
+          <strong>只有受信任的作者才能走更轻量的路径。</strong>只有仓库受信任名单上的作者（主要是负责该仓库的团队成员）才能走更轻的流程。其他人都需要第二个人批准。智能体的批准也永远不能算作人的批准。自动审查可以让低风险变更通过，但不能填补必须由人担任的名额。
+        </p>
+
+        <p>
+          <strong>无论代码由谁输入，发起变更的人都要负责。</strong>在由智能体编写的 PR 中，指挥智能体的人算作所需审查者之一，就像代码是他自己敲的一样。
+        </p>
+
+        <p>
+          <strong>一次批准只对应一个特定提交。</strong>如果之后又出现了系统无法担保的新提交——例如智能体推送的提交，或由人手动解决冲突后合并的提交——就必须重新批准。
+        </p>
+
+        <h3 id="merge"><span class="step-no">6</span>合并队列、功能开关与分阶段发布</h3>
+
+        <p>
+          合并队列会在应用变更后的最新 main 上重新运行所有检查，因此两个各自通过的 PR 不会在合并后弄坏 main。新行为通常会先置于功能开关之后，向 Anthropic 员工发布；我们自己的高频使用往往能比用户更早暴露回归问题。公开发布会先进入 <code>latest</code> 渠道，<code>stable</code> 渠道随后跟进。
+        </p>
+
+        <h3 id="rollback"><span class="step-no">7</span>快速发现，快速回滚</h3>
+
+        <p>
+          有些错误仍会漏过，所以最后一层的目标是快速发现它们。无需部署即可关闭功能开关。Claude Code 有每周轮值的 on-call，事故复盘会追问哪一层本应发现这个问题。
+        </p>
+
+        <p>
+          要发现一次糟糕的合并，仍然依赖作者、on-call 以及回滚和事故仪表盘。我们还没有在这些指标变化时自动收紧审批的熔断机制；在更多代码进入零人工合并之前，团队里的工程师希望先有这套机制。
+        </p>
+
+        <p>
+          一位同事说，放慢速度的确能降低错误率，但这主要是因为所有事情都做得更少了。我们更希望提升发现和修复问题的速度。
+        </p>
+
+        <h2 id="better-reviewer"><span class="section-no">05 / 迭代</span>我们如何让审查器变得更好</h2>
+
+        <p>
+          我们的代码审查流程在一个循环中持续改进。
+        </p>
+
+        <p>
+          <strong>任何事故现在都会成为一项评估用例。</strong>团队收集了过去导致事故的 PR，以及相应的向前修复和回滚，并让熟悉那段代码的工程师确认每个 bug 及其位置。审查器每天都会跑这套用例。
+        </p>
+
+        <figure>
+          <div class="figure">
+            <div class="figure__head">
+              <strong>图 C · 用事故驱动的评估闭环</strong>
+              <span>每天运行</span>
+            </div>
+            <div class="figure__body">
+              <div class="eval-loop">
+                <div class="loop-step">
+                  <span class="loop-step__no">1</span>
+                  <strong>事故或回滚</strong>
+                  <p>一次弄坏了功能的变更。</p>
+                </div>
+                <div class="loop-step">
+                  <span class="loop-step__no">2</span>
+                  <strong>专家核验用例</strong>
+                  <p>熟悉代码的工程师确认 bug 及其所在位置。</p>
+                </div>
+                <div class="loop-step">
+                  <span class="loop-step__no">3</span>
+                  <strong>加入评估集</strong>
+                  <p>每起事故增加一个用例，评估集随事故增长。</p>
+                </div>
+                <div class="loop-step">
+                  <span class="loop-step__no">4</span>
+                  <strong>修改审查器</strong>
+                  <p>调整它的提示词、工具或模型。</p>
+                </div>
+                <div class="loop-step">
+                  <span class="loop-step__no">5</span>
+                  <strong>每日评估</strong>
+                  <p>针对每一个用例评分。</p>
+                </div>
+                <div class="loop-step">
+                  <span class="loop-step__no">6</span>
+                  <strong>根据分数取舍</strong>
+                  <p>分数上升就保留；否则丢弃，然后开始下一次修改。</p>
+                </div>
+              </div>
+              <p class="loop-note"><strong>迭代闭环：</strong>事故 ⇒ 用例 ⇒ 修改 ⇒ 评分 ⇒ 保留或丢弃 ⇒ 下一次修改</p>
+            </div>
+          </div>
+          <figcaption>
+            <strong>图 C</strong>　评估集会随每起事故扩充；审查器的每一次改动，都要拿全部用例来评分。
+          </figcaption>
+        </figure>
+
+        <p>
+          <strong>我们通过观察人们如何处理评论来衡量噪声。</strong>如果不介意误报大量并非问题的问题，想发现更多 bug 很容易，因此我们需要一项制衡。我们按 PR 上人员的反应对审查器的每条评论分类：已修复、认为评论有误、表示这是有意行为，或认为无关紧要。我们还会让审查器运行在已知干净的 PR 上，统计它报告出可能导致有害变更的次数。我们白纸黑字写下的优先级是：首先发现真正的 bug，其次减少审查轮次。
+        </p>
+
+        <p>
+          当作者是智能体时，噪声的代价更高。人可以几秒钟内挥开一个小问题；智能体却会去修复它，这意味着又一次提交和又一轮审查。
+        </p>
+
+        <p>
+          <strong>审查必须收敛。</strong>智能体作者和智能体审查器可能无休止地互相忙碌。有一个 CLI PR 在一夜之间经历了五十多轮审查和修复，最后作者才叫停。
+        </p>
+
+        <p>
+          我们对审查器反复标记的内容运行 <code>git blame</code>，发现约 59% 是审查器第一轮就已存在的代码。审查器很少发现新 bug，它只是在每一轮多找出几个旧问题。
+        </p>
+
+        <p>
+          这是我们自己造成的。我们已经习惯了默认跑好几轮，因为每一轮都会发现新东西。对于高风险变更，这可能值得；但并非每个 PR 都需要。团队现在同时跟踪“通过审查所需轮次”和召回率，并修改了复审方式：
+        </p>
+
+        <ul>
+          <li><strong>设置轮次上限。</strong>三轮之后，审查器会请作者停下来重新考虑方案。</li>
+          <li><strong>前几轮之后只复审新 diff。</strong></li>
+          <li><strong>标记某一类 bug，</strong>让作者修复所有同类实例，而不是只改一行。</li>
+          <li><strong>不重复发布</strong>已经提过的问题。</li>
+        </ul>
+
+        <p>
+          审查智能体还会每晚运行在现有代码上，帮助我们在旧 bug 于别处暴露之前发现它们。
+        </p>
+
+        <figure>
+          <div class="figure">
+            <div class="figure__head">
+              <strong>图 D · 收敛性改进前后</strong>
+              <span>内部 PR 数据</span>
+            </div>
+            <div class="figure__body">
+              <div class="stat-grid">
+                <div class="stat">
+                  <span class="stat__label">经过一轮审查和修复即通过的 PR</span>
+                  <span class="stat__value">65% <small>→</small> 78%</span>
+                  <span class="stat__delta">↑ 13 个百分点</span>
+                </div>
+                <div class="stat">
+                  <span class="stat__label">需要五轮或更多审查的 PR</span>
+                  <span class="stat__value">8.9% <small>→</small> 1.5%</span>
+                  <span class="stat__delta">↓ 大幅减少</span>
+                </div>
+                <div class="stat">
+                  <span class="stat__label">平均通过审查所需轮次</span>
+                  <span class="stat__value">2.08 <small>→</small> 1.32</span>
+                  <span class="stat__delta">↓ 0.76 轮</span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <figcaption>
+            <strong>图 D</strong>　收敛性改进之后，每个内部 PR 所需的审查轮次减少了。
+          </figcaption>
+        </figure>
+
+        <h2 id="humans"><span class="section-no">06 / 分工</span>人仍在哪些环节把关</h2>
+
+        <p>
+          把一名资深工程师从深度工作中拉出来，只为发现一个常规错误，其代价远高于一次自动审查。在 Anthropic，我们的工作已经从阅读每一个 diff，转向机器不擅长的决策：
+        </p>
+
+        <ul>
+          <li>
+            <strong>这件事到底该不该做？</strong>方向、品味和范围。有一个团队宣布其审查瓶颈已经解决，但仍保留对团队外部变更的人工审查，以便有人追问：“这件事到底该不该做？”
+          </li>
+          <li>
+            <strong>高风险代码，</strong>例如计费、自动更新器和 CI 工作流。
+          </li>
+          <li>
+            <strong>架构，</strong>尤其是会树立供他人效仿的模式的架构。
+          </li>
+          <li>
+            <strong>阅读证据。</strong>测试输出、运行过的命令及其返回结果、截图、审查器的发现。如果你说不清这些检查会漏掉什么，那就要求一次真正的审查，而不是快速批准。
+          </li>
+          <li>
+            <strong>对结果负责。</strong>每一次上线的变更都要由一个人承担责任，无论代码是谁输入的。
+          </li>
+        </ul>
+
+        <figure>
+          <div class="figure">
+            <div class="figure__head">
+              <strong>图 E · 人做决定的五个节点</strong>
+              <span>自动检查贯穿始终</span>
+            </div>
+            <div class="figure__body">
+              <div class="decision-map">
+                <div class="decision"><span class="decision__no">01</span><strong>该不该构建</strong>方向、品味与范围</div>
+                <div class="decision"><span class="decision__no">02</span><strong>风险代码</strong>计费、更新器、CI</div>
+                <div class="decision"><span class="decision__no">03</span><strong>架构</strong>会被人效仿的模式</div>
+                <div class="decision"><span class="decision__no">04</span><strong>阅读证据</strong>输出、截图与发现</div>
+                <div class="decision"><span class="decision__no">05</span><strong>对结果负责</strong>无论代码由谁输入</div>
+              </div>
+            </div>
+          </div>
+          <figcaption>
+            <strong>图 E</strong>　人们的关注点从阅读每一个 diff，转向机器不擅长的决策。
+          </figcaption>
+        </figure>
+
+        <h2 id="context"><span class="section-no">07 / 知识共享</span>跨团队共享上下文</h2>
+
+        <p>
+          代码审查的第二项工作，一直是传播对代码库的理解。阅读同事的 diff，是了解改了什么、各部分如何连接的方式。如果大部分阅读由机器完成，人们又该如何学习代码？
+        </p>
+
+        <p>
+          我们没有为此设立正式流程。团队里没有人会在脑中维护 Claude Code 的完整心智模型，我们也不认为有谁需要这样做。当某个人想理解代码库的某一部分时，他们会请 Claude 针对那一小块写一份讲解。这只需要几分钟，而且反映的是代码当前的状态。
+        </p>
+
+        <figure>
+          <div class="figure">
+            <div class="figure__head">
+              <strong>图 F · 让 Claude 讲解你想理解的那一块</strong>
+              <span>按需学习</span>
+            </div>
+            <div class="figure__body learning">
+              <section class="codebase-panel">
+                <h4>整个代码库</h4>
+                <div class="code-grid" aria-hidden="true">
+                  <i></i><i></i><i></i><i></i><i></i><i></i>
+                  <i></i><i class="is-target"></i><i class="is-target"></i><i></i><i></i><i></i>
+                  <i></i><i></i><i class="is-target"></i><i></i><i></i><i></i>
+                  <i></i><i></i><i></i><i></i><i></i><i></i>
+                  <i></i><i></i><i></i><i></i><i></i><i></i>
+                  <i></i><i></i><i></i><i></i><i></i><i></i>
+                </div>
+                <p>高亮部分是“托管设置”：你真正想理解的那一小块。没有人能在脑中维持整个代码库的完整模型。</p>
+              </section>
+
+              <div class="learning-arrow" aria-hidden="true">
+                <span>让 Claude 专门讲解这一部分</span>
+                <b>→</b>
+              </div>
+
+              <div class="learning-results">
+                <section class="learning-outcome">
+                  <h4>Claude 写一份讲解</h4>
+                  <span class="prompt">Claude Code 如何读取托管设置？</span>
+                  <p>几分钟内完成，并反映代码的当前状态。</p>
+                </section>
+                <section class="learning-outcome">
+                  <h4>对一些人来说，Claude 还会制作一个小工具</h4>
+                  <p>把代码的这一部分可视化，并按这个人喜欢的方式来讲授。</p>
+                </section>
+              </div>
+
+              <div class="learning-contrast">
+                <div>
+                  <strong>逐行阅读琐碎的 diff</strong>
+                  <p>一行文案修改，几乎什么也学不到。</p>
+                </div>
+                <div>
+                  <strong>为即将修改的模块生成讲解</strong>
+                  <p>你能学到很多，也能把注意力用在真正值得理解的地方。</p>
+                </div>
+              </div>
+            </div>
+          </div>
+          <figcaption>
+            <strong>图 F</strong>　如果机器承担了大部分阅读，就按需生成讲解和可视化，而不是让人逐行补课。
+          </figcaption>
+        </figure>
+
+        <p>
+          我们中的一些人还会更进一步，让 Claude 制作一个小型制品，把代码的那一部分可视化，并按这个人喜欢的方式来讲授。
+        </p>
+
+        <p>
+          如果目标是把人的注意力用好，这比逐行阅读琐碎的 diff 更有效。一行文案修改几乎教不了你什么；针对你即将修改的模块生成一份讲解，则能让你学到很多。我们默认在公开 Slack 频道中工作的文化也有帮助，因为你能在别人构建时看到他们正在做什么。
+        </p>
+
+        <h2 id="ownership"><span class="section-no">08 / 责任</span>“你合并，你负责”</h2>
+
+        <p>
+          如果你合并了一项小型或中型变更，后来仍然出了问题，团队惯例通常是由你负责修复。以下几点可以避免这件事走向糟糕：
+        </p>
+
+        <ul>
+          <li><strong>变更是小型的，</strong>因此容易审查、调试和回滚。</li>
+          <li><strong>一切都可以撤销。</strong>功能开关、回滚和分阶段发布能在几分钟内撤销大多数错误。</li>
+          <li><strong>影响范围决定门槛。</strong>代价高昂的代码需要更多人、更多检查。</li>
+          <li><strong>回归问题会快速浮现。</strong>借助遥测和内部使用，问题会很快暴露。</li>
+          <li><strong>这不是追责。</strong>负责修复意味着你掌握最多背景；事故复盘关注系统，而不是个人。</li>
+        </ul>
+
+        <p>
+          所有权也是共享的。团队中许多人都在<a href="https://claude.com/product/tag" target="_blank" rel="noopener">公开频道</a>中工作，任何人都能看到别人正在构建什么、接手一个讨论串，或让 Claude 去补一个缺口；反馈也来自并不拥有这段代码的人。这种开放性是质量得以保持高水平、同时不必对每一行都设关卡的重要原因。
+        </p>
+
+        <h2 id="direction"><span class="section-no">09 / 取舍</span>当我们改变方向时</h2>
+
+        <p>
+          智能体让启动工作变得廉价，因此有些工作本就不该落地。通常是频道里的某个人追问原因、指出早先的决策，或提出更简单的路线，然后作者关闭或重塑这个 PR。
+        </p>
+
+        <p>
+          由于代码写得很快，关闭 PR 不会让人觉得是损失。诀窍是在讨论串中尽早提出不同的方向，而不是等到 PR 完成后才用一条阻断性评论提出。
+        </p>
+
+        <h2 id="adopt"><span class="section-no">10 / 实践</span>如何在你自己的流程中采用这套做法</h2>
+
+        <p>
+          与团队一起实施这套流程所需的大部分组件，今天已经具备。
+        </p>
+
+        <h3>提交 PR 之前</h3>
+        <ul>
+          <li>为智能体提供它可以运行的检查，写在简短的 <code>CLAUDE.md</code> 中，并加上运行格式化和 lint 的 hooks。</li>
+          <li>在本地运行 <code>/code-review</code> 和 <code>/security-review</code>，或让子智能体在全新上下文中审查。</li>
+          <li>添加 <code>REVIEW.md</code>，并把反复出现的审查评论迁移进去。</li>
+        </ul>
+
+        <h3>每个 PR 都执行</h3>
+        <ul>
+          <li>强制要求 CI，并在 PR 模板中加入“测试方式”“风险”“如何回滚”。</li>
+          <li>先在一个仓库中加入 AI 审查器（Code Review for Claude Code，或 Claude Code GitHub Action），用几周时间调整 <code>REVIEW.md</code>，然后再扩大范围。</li>
+          <li>加入自动化安全审查，并要求合并前解决所有审查讨论串。</li>
+          <li>让审查力度与风险匹配：常规变更快速过一遍；漏掉 bug 代价高昂的地方做深度审查（Code Review 中的 Quick、Standard 或 Deep）。</li>
+          <li>设置审查轮次上限；前几轮之后，只复审新的 diff。</li>
+        </ul>
+
+        <h3>批准</h3>
+        <ul>
+          <li>写下风险层级，由变更而不是作者决定；从严格开始，再用证据逐步放宽。</li>
+          <li>只让你信任的作者走更轻量的批准路径。</li>
+          <li>使用 CODEOWNERS 和分支保护，确保认证、计费、CI 与发布工作流以及安装程序始终需要人工。</li>
+          <li>绝不能让机器人的批准替代必需的人工批准；有新提交时撤销批准。</li>
+        </ul>
+
+        <h3>合并及之后</h3>
+        <ul>
+          <li>使用合并队列、功能开关、先在内部使用、分阶段发布和一键回滚。</li>
+          <li>把事故和回滚转化为评估集；每当审查器的提示词、工具或模型变化时，重新评分。</li>
+          <li>衡量人的时间，并以回滚率和事故率作为护栏。</li>
+        </ul>
+
+        <h2 id="future"><span class="section-no">11 / 展望</span>接下来走向何方</h2>
+
+        <p>
+          Code Review 的<a href="https://claude.com/resources/articles/code-review" target="_blank" rel="noopener">发布公告</a>说，批准 PR 仍然由人决定；该产品发布的是发现，而不是批准。我们自己的仓库走得更远：由负责人决定哪些低风险变更可以仅凭自动检查合并，而且这条界线还在移动。
+        </p>
+
+        <p>
+          当审查漏掉某个问题时，我们会追问模型当时没有看到什么，并把修复写进 <code>CLAUDE.md</code>、技能或新的检查。目标没有改变：减少每次变更所需的人工时间，同时不让回滚数量增加。
+        </p>
+
+        <p>
+          如果你们团队允许智能体提交 PR，我们很想了解：你们自动化了哪些检查、哪些仍然需要人，以及你们认为我们哪里做错了。
+        </p>
+
+        <p class="endnote">
+          感谢 Emma Webb、Michael Segner 和 Amie Rotherham 审阅本文。
+        </p>
+      </article>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="site-footer__inner">
+      <p>
+        本文为《How the Claude Code team does code review》的中文翻译。原文发表于 claude.dev，作者为 Addy Osmani、Morgan Westlee Lunt 与 Qing Wang。原文及相关素材版权归 Anthropic 所有。
+      </p>
+      <span class="footer-mark">CLAUDE.DEV / 中文译文</span>
+    </div>
+  </footer>
+
+  <script>
+    (() => {
+      const progressBar = document.getElementById("progress-bar");
+      const headings = Array.from(document.querySelectorAll(".article-body h2[id], .article-body h3[id]"));
+      const tocLinks = Array.from(document.querySelectorAll(".toc a"));
+      let frame = 0;
+
+      const updatePageState = () => {
+        const root = document.documentElement;
+        const scrollable = root.scrollHeight - root.clientHeight;
+        const progress = scrollable > 0 ? (root.scrollTop / scrollable) * 100 : 0;
+        progressBar.style.width = `${Math.min(100, Math.max(0, progress))}%`;
+
+        let currentId = headings.length ? headings[0].id : "";
+        for (const heading of headings) {
+          if (heading.getBoundingClientRect().top <= 150) {
+            currentId = heading.id;
+          } else {
+            break;
+          }
+        }
+
+        tocLinks.forEach((link) => {
+          link.classList.toggle("is-active", link.getAttribute("href") === `#${currentId}`);
+        });
+        frame = 0;
+      };
+
+      const requestUpdate = () => {
+        if (!frame) {
+          frame = window.requestAnimationFrame(updatePageState);
+        }
+      };
+
+      window.addEventListener("scroll", requestUpdate, { passive: true });
+      window.addEventListener("resize", requestUpdate);
+      updatePageState();
+    })();
+  </script>
+</body>
+</html>
